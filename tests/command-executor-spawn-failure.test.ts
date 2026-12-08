@@ -36,6 +36,7 @@ vi.mock('$lib/server/jobs/jobManager', () => ({
     addOutput: (...args: unknown[]) => addOutputMock(...args),
     completeJob: (...args: unknown[]) => completeJobMock(...args),
     failJob: (...args: unknown[]) => failJobMock(...args),
+    getJobSource: async () => undefined,
   },
 }));
 
@@ -100,10 +101,15 @@ describe('commandExecutor: queueing and start failures', () => {
   test('queues a versioned payload tagged with the policy it was built under', async () => {
     createQueuedJobMock.mockResolvedValue('job-1');
 
-    await executeGalleryDlCommand('https://example.com/x', ['--no-skip']);
-    await executeGalleryDlBatchCommand(['https://a.test/1', 'https://a.test/2'], [], {
-      cookieUrl: 'https://example.com/x',
-    });
+    await executeGalleryDlCommand('https://example.com/x', ['--no-skip'], { kind: 'web' });
+    await executeGalleryDlBatchCommand(
+      ['https://a.test/1', 'https://a.test/2'],
+      [],
+      { kind: 'web' },
+      {
+        cookieUrl: 'https://example.com/x',
+      },
+    );
 
     expect(createQueuedJobMock).toHaveBeenNthCalledWith(
       1,
@@ -116,6 +122,7 @@ describe('commandExecutor: queueing and start failures', () => {
         cliArgs: ['--no-skip'],
         options: undefined,
       },
+      { kind: 'web' },
       undefined,
     );
     expect(createQueuedJobMock).toHaveBeenNthCalledWith(
@@ -130,6 +137,7 @@ describe('commandExecutor: queueing and start failures', () => {
         cliArgs: [],
         options: { cookieUrl: 'https://example.com/x' },
       },
+      { kind: 'web' },
       2,
     );
   });
@@ -139,7 +147,7 @@ describe('commandExecutor: queueing and start failures', () => {
       throw new Error('spawn failed');
     });
 
-    const result = await executeGalleryDlCommand('https://example.com/x', []);
+    const result = await executeGalleryDlCommand('https://example.com/x', [], { kind: 'web' });
 
     expect(result).toEqual({ success: true, jobId: 'job-1', status: 'running' });
     expect(failJobMock).toHaveBeenCalledWith('job-1', START_FAILURE_MESSAGE);
@@ -149,7 +157,7 @@ describe('commandExecutor: queueing and start failures', () => {
     const blocked = new ConfigExecutionBlockedError('internal detail', 'Config is blocked.', []);
     assertConfigMock.mockResolvedValueOnce(undefined).mockRejectedValueOnce(blocked);
 
-    await executeGalleryDlCommand('https://example.com/x', []);
+    await executeGalleryDlCommand('https://example.com/x', [], { kind: 'web' });
 
     expect(spawnMock).not.toHaveBeenCalled();
     expect(failJobMock).toHaveBeenCalledWith('job-1', 'Config is blocked.');
@@ -158,7 +166,7 @@ describe('commandExecutor: queueing and start failures', () => {
   test('executeGalleryDlCommand: the success path never fails or completes the job', async () => {
     spawnMock.mockImplementation(() => fakePty());
 
-    const result = await executeGalleryDlCommand('https://example.com/x', []);
+    const result = await executeGalleryDlCommand('https://example.com/x', [], { kind: 'web' });
 
     expect(result).toEqual({ success: true, jobId: 'job-1', status: 'running' });
     expect(failJobMock).not.toHaveBeenCalled();
@@ -169,12 +177,11 @@ describe('commandExecutor: queueing and start failures', () => {
     spawnMock.mockImplementation(() => fakePty());
     const sentinel = 'unique-job-start-log-sentinel-32b8';
 
-    await executeGalleryDlCommand('https://example.com/x', [
-      '--exec',
-      sentinel,
-      '--exec-after',
-      sentinel,
-    ]);
+    await executeGalleryDlCommand(
+      'https://example.com/x',
+      ['--exec', sentinel, '--exec-after', sentinel],
+      { kind: 'web' },
+    );
 
     const logged = JSON.stringify(loggerInfoMock.mock.calls);
     expect(logged).toContain('[REDACTED]');
@@ -184,7 +191,7 @@ describe('commandExecutor: queueing and start failures', () => {
   test('a failure while queueing reports an error and starts nothing', async () => {
     createQueuedJobMock.mockRejectedValue(new Error('db unavailable'));
 
-    const result = await executeGalleryDlCommand('https://example.com/x', []);
+    const result = await executeGalleryDlCommand('https://example.com/x', [], { kind: 'web' });
 
     expect(result.success).toBe(false);
     expect(spawnMock).not.toHaveBeenCalled();
@@ -196,7 +203,7 @@ describe('commandExecutor: queueing and start failures', () => {
     spawnMock.mockImplementation(() => pty);
     setJobProcessMock.mockResolvedValue(false);
 
-    await executeGalleryDlCommand('https://example.com/x', []);
+    await executeGalleryDlCommand('https://example.com/x', [], { kind: 'web' });
 
     expect(pty.kill).toHaveBeenCalledTimes(1);
     expect(addOutputMock).not.toHaveBeenCalled();
@@ -207,7 +214,9 @@ describe('commandExecutor: queueing and start failures', () => {
       throw new Error('spawn failed');
     });
 
-    const result = await executeGalleryDlBatchCommand(['https://example.com/x'], []);
+    const result = await executeGalleryDlBatchCommand(['https://example.com/x'], [], {
+      kind: 'web',
+    });
 
     expect(result).toEqual({ success: true, jobId: 'job-1', status: 'running' });
     expect(failJobMock).toHaveBeenCalledWith('job-1', START_FAILURE_MESSAGE);
@@ -216,7 +225,9 @@ describe('commandExecutor: queueing and start failures', () => {
   test('executeGalleryDlBatchCommand: the success path never fails or completes the job', async () => {
     spawnMock.mockImplementation(() => fakePty());
 
-    const result = await executeGalleryDlBatchCommand(['https://example.com/x'], []);
+    const result = await executeGalleryDlBatchCommand(['https://example.com/x'], [], {
+      kind: 'web',
+    });
 
     expect(result).toEqual({ success: true, jobId: 'job-1', status: 'running' });
     expect(failJobMock).not.toHaveBeenCalled();

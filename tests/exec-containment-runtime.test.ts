@@ -196,7 +196,7 @@ describe('exec-containment-runtime: hostile config.json on disk', () => {
   test('T-2.1: executeGalleryDlCommand is blocked, spawn never called, no job row created', async () => {
     writeConfig(hostileExecConfig());
 
-    const result = await executeGalleryDlCommand(url, []);
+    const result = await executeGalleryDlCommand(url, [], { kind: 'web' });
 
     expect(result.success).toBe(false);
     expect(spawnMock).not.toHaveBeenCalled();
@@ -206,7 +206,7 @@ describe('exec-containment-runtime: hostile config.json on disk', () => {
   test('T-2.2: executeGalleryDlBatchCommand is blocked, spawn never called, no job row created', async () => {
     writeConfig(hostileExecConfig());
 
-    const result = await executeGalleryDlBatchCommand([url], []);
+    const result = await executeGalleryDlBatchCommand([url], [], { kind: 'web' });
 
     expect(result.success).toBe(false);
     expect(spawnMock).not.toHaveBeenCalled();
@@ -218,6 +218,7 @@ describe('exec-containment-runtime: hostile config.json on disk', () => {
 
     await expect(
       launchUrls({
+        source: { kind: 'web' },
         urls: [url],
         args: [],
         excludedOptions: [],
@@ -230,7 +231,7 @@ describe('exec-containment-runtime: hostile config.json on disk', () => {
   test('T-2.4: a hostile base-directory path also blocks execution', async () => {
     writeConfig(hostilePathConfig());
 
-    const result = await executeGalleryDlCommand(url, []);
+    const result = await executeGalleryDlCommand(url, [], { kind: 'web' });
 
     expect(result.success).toBe(false);
     expect(spawnMock).not.toHaveBeenCalled();
@@ -239,14 +240,14 @@ describe('exec-containment-runtime: hostile config.json on disk', () => {
   test('T-2.5 (regression): a benign on-disk config still spawns', async () => {
     writeConfig(benignConfig());
 
-    const result = await executeGalleryDlCommand(url, []);
+    const result = await executeGalleryDlCommand(url, [], { kind: 'web' });
 
     expect(result.success).toBe(true);
     expect(spawnMock).toHaveBeenCalledTimes(1);
   });
 
   test('T-2.6: an absent config.json is allowed (ENOENT)', async () => {
-    const result = await executeGalleryDlCommand(url, []);
+    const result = await executeGalleryDlCommand(url, [], { kind: 'web' });
 
     expect(result.success).toBe(true);
     expect(spawnMock).toHaveBeenCalledTimes(1);
@@ -256,7 +257,7 @@ describe('exec-containment-runtime: hostile config.json on disk', () => {
     writeConfig(benignConfig());
     chmodSync(join(currentTmpDir, 'config.json'), 0o000);
 
-    const result = await executeGalleryDlCommand(url, []);
+    const result = await executeGalleryDlCommand(url, [], { kind: 'web' });
 
     expect(result.success).toBe(false);
     expect(spawnMock).not.toHaveBeenCalled();
@@ -265,7 +266,7 @@ describe('exec-containment-runtime: hostile config.json on disk', () => {
   test('T-2.8: a config.json that is not valid JSON fails closed', async () => {
     writeConfig('not valid json {{');
 
-    const result = await executeGalleryDlCommand(url, []);
+    const result = await executeGalleryDlCommand(url, [], { kind: 'web' });
 
     expect(result.success).toBe(false);
     expect(spawnMock).not.toHaveBeenCalled();
@@ -273,12 +274,12 @@ describe('exec-containment-runtime: hostile config.json on disk', () => {
 
   test('T-2.9: the mtime/size cache does not stick across an in-place rewrite', async () => {
     writeConfig(benignConfig());
-    const first = await executeGalleryDlCommand(url, []);
+    const first = await executeGalleryDlCommand(url, [], { kind: 'web' });
     expect(first.success).toBe(true);
     expect(spawnMock).toHaveBeenCalledTimes(1);
 
     writeConfig(hostileExecConfig());
-    const second = await executeGalleryDlCommand(url, []);
+    const second = await executeGalleryDlCommand(url, [], { kind: 'web' });
     expect(second.success).toBe(false);
     expect(spawnMock).toHaveBeenCalledTimes(1);
   });
@@ -291,6 +292,7 @@ describe('exec-containment-runtime: deployment mode enforcement', () => {
 
     await expect(
       runtime.commandLauncher.launchUrls({
+        source: { kind: 'web' },
         urls: [url],
         args: [],
         excludedOptions: [],
@@ -301,7 +303,7 @@ describe('exec-containment-runtime: deployment mode enforcement', () => {
 
     runtime.configGuard.resetConfigGuardCache();
     writeConfig(hostilePathConfig());
-    const result = await runtime.commandExecutor.executeGalleryDlCommand(url, []);
+    const result = await runtime.commandExecutor.executeGalleryDlCommand(url, [], { kind: 'web' });
 
     expect(result.success).toBe(false);
     expect(spawnMock).not.toHaveBeenCalled();
@@ -311,7 +313,9 @@ describe('exec-containment-runtime: deployment mode enforcement', () => {
     const runtime = await loadRuntime('unrestricted');
     writeConfig(hostileExecConfig());
 
-    const commandResult = await runtime.commandExecutor.executeGalleryDlCommand(url, []);
+    const commandResult = await runtime.commandExecutor.executeGalleryDlCommand(url, [], {
+      kind: 'web',
+    });
 
     expect(commandResult.success).toBe(true);
     expect(spawnMock).toHaveBeenCalledTimes(1);
@@ -319,7 +323,9 @@ describe('exec-containment-runtime: deployment mode enforcement', () => {
     runtime.configGuard.resetConfigGuardCache();
     spawnMock.mockClear();
     writeConfig(hostilePathConfig());
-    const pathResult = await runtime.commandExecutor.executeGalleryDlCommand(url, []);
+    const pathResult = await runtime.commandExecutor.executeGalleryDlCommand(url, [], {
+      kind: 'web',
+    });
 
     expect(pathResult.success).toBe(true);
     expect(spawnMock).toHaveBeenCalledTimes(1);
@@ -335,7 +341,9 @@ describe('exec-containment-runtime: deployment mode enforcement', () => {
         spawnMock.mockClear();
         writeConfig(content);
 
-        const result = await runtime.commandExecutor.executeGalleryDlCommand(url, []);
+        const result = await runtime.commandExecutor.executeGalleryDlCommand(url, [], {
+          kind: 'web',
+        });
 
         expect(result.success).toBe(false);
         expect(spawnMock).not.toHaveBeenCalled();

@@ -11,7 +11,16 @@
 import { openDatabase } from '$lib/server/database';
 import type { JobOutput } from '$lib/server/jobs/jobManager';
 import { serverLogger } from '$lib/server/logger';
-import type { JobListItem, JobStatus, JobsSummary } from '$lib/types/jobs';
+import type {
+  JobFilters,
+  JobFilterOptions,
+  JobListFacets,
+  JobListItem,
+  JobSource,
+  JobSourceKind,
+  JobStatus,
+  JobsSummary,
+} from '$lib/types/jobs';
 
 const db = openDatabase();
 
@@ -31,13 +40,14 @@ export interface DatabaseJob {
   batchCount?: number;
   queuePayload?: string;
   retryOfJobId?: string;
+  source?: JobSource;
   outputs: JobOutput[];
 }
 
 export interface JobsPageOptions {
   limit: number;
   offset: number;
-  statuses?: JobStatus[];
+  filters: JobFilters;
   sort: 'time' | 'downloads';
   dir: 'asc' | 'desc';
 }
@@ -55,6 +65,14 @@ interface JobListRow {
   retryOfJobId: string | null;
   retriedByJobId: string | null;
   retryable: number;
+  source: string | null;
+  sourceKeyName: string | null;
+}
+
+interface SourceRow {
+  source: string | null;
+  sourceKeyId: string | null;
+  sourceKeyName: string | null;
 }
 
 export interface QueuedJobRow {
@@ -70,6 +88,7 @@ export interface RetrySourceRow {
   batchCount: number | null;
   queuePayload: string | null;
   retriedByJobId: string | null;
+  source: JobSource | undefined;
 }
 
 const VALID_STATUSES: readonly JobStatus[] = [
@@ -91,7 +110,20 @@ const RETRIED_BY_SQL = `(${RETRY_CHILD_SQL} ORDER BY child.createdAt DESC, child
 const RETRYABLE_SQL = `(status = 'error' AND queuePayload IS NOT NULL AND NOT EXISTS (${RETRY_CHILD_SQL}))`;
 
 const JOB_LIST_COLUMNS = `id, url, status, startTime, endTime, exitCode, downloadCount, skipCount, batchCount,
-  retryOfJobId, ${RETRIED_BY_SQL} AS retriedByJobId, ${RETRYABLE_SQL} AS retryable`;
+  retryOfJobId, ${RETRIED_BY_SQL} AS retriedByJobId, ${RETRYABLE_SQL} AS retryable, source, sourceKeyName`;
+
+const JOB_SOURCE_KINDS: readonly JobSourceKind[] = ['web', 'api_key', 'schedule'];
+
+const SCHEDULE_LINK_SQL =
+  'SELECT 1 FROM schedule_run_jobs srj JOIN schedule_runs sr ON sr.id = srj.runId WHERE srj.jobId = jobs.id';
+
+const EMPTY_FACETS: JobListFacets = {
+  counts: { waiting: 0, running: 0, success: 0, no_action: 0, error: 0, total: 0 },
+  retryableCount: 0,
+};
+
+// Staying clear of SQLite's bound parameter ceiling
+const DELETE_CHUNK_SIZE = 500;
 
 const MAX_JOB_OUTPUTS = 10000;
 
@@ -120,7 +152,87 @@ function mapListRow(row: JobListRow): JobListItem {
     retryOfJobId: row.retryOfJobId ?? undefined,
     retriedByJobId: row.retriedByJobId ?? undefined,
     retryable: Boolean(row.retryable),
+    source: coerceSourceKind(row.source),
+    sourceKeyName: row.sourceKeyName ?? undefined,
   };
+}
+
+function coerceSourceKind(value: string | null): JobSourceKind | undefined {
+  return JOB_SOURCE_KINDS.includes(value as JobSourceKind) ? (value as JobSourceKind) : undefined;
+}
+
+function toJobSource(row: SourceRow): JobSource | undefined {
+  const kind = coerceSourceKind(row.source);
+  if (!kind) {
+    return undefined;
+  }
+  return {
+    kind,
+    keyId: row.sourceKeyId ?? undefined,
+    keyName: row.sourceKeyName ?? undefined,
+  };
+}
+
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+/** Every list, count, delete and retry query filters through this, so they cannot disagree. */
+export function buildJobFilter(filters: JobFilters): {
+  where: string;
+  params: Array<string | number>;
+} {
+  const clauses: string[] = [];
+  const params: Array<string | number> = [];
+
+  const statuses = normaliseStatuses(filters.statuses);
+  if (statuses.length > 0) {
+    clauses.push(`status IN (${statuses.map(() => '?').join(', ')})`);
+    params.push(...statuses);
+  }
+  if (filters.q) {
+    clauses.push("url LIKE ? ESCAPE '\\'");
+    params.push(`%${escapeLike(filters.q)}%`);
+  }
+  if (filters.from !== undefined) {
+    clauses.push('startTime >= ?');
+    params.push(filters.from);
+  }
+  if (filters.to !== undefined) {
+    clauses.push('startTime <= ?');
+    params.push(filters.to);
+  }
+  if (filters.retryable) {
+    clauses.push(RETRYABLE_SQL);
+  }
+
+  const source = filters.source;
+  if (source) {
+    switch (source.kind) {
+      case 'unknown':
+        clauses.push('source IS NULL');
+        break;
+      case 'key':
+        clauses.push("source = 'api_key' AND sourceKeyId = ?");
+        params.push(source.keyId);
+        break;
+      case 'schedule_id':
+        clauses.push(`EXISTS (${SCHEDULE_LINK_SQL} AND sr.scheduleId = ?)`);
+        params.push(source.scheduleId);
+        break;
+      case 'schedule_name':
+        clauses.push(
+          `EXISTS (${SCHEDULE_LINK_SQL} AND sr.scheduleId IS NULL AND sr.scheduleName = ?)`,
+        );
+        params.push(source.scheduleName);
+        break;
+      default:
+        clauses.push('source = ?');
+        params.push(source.kind);
+    }
+  }
+
+  return { where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '', params };
 }
 
 function normaliseStatuses(statuses?: JobStatus[]): JobStatus[] {
@@ -135,19 +247,13 @@ export function readJobsPage(options: JobsPageOptions): JobListItem[] {
     const column = SORT_COLUMN_MAP[options.sort] ?? 'startTime';
     const direction = options.dir === 'asc' ? 'ASC' : 'DESC';
 
-    const statuses = normaliseStatuses(options.statuses);
-    const params: Array<string | number> = [];
-    let whereClause = '';
-    if (statuses.length > 0) {
-      whereClause = `WHERE status IN (${statuses.map(() => '?').join(', ')})`;
-      params.push(...statuses);
-    }
+    const { where, params } = buildJobFilter(options.filters);
     params.push(options.limit, options.offset);
 
     const stmt = db.prepare(`
       SELECT ${JOB_LIST_COLUMNS}
       FROM jobs
-      ${whereClause}
+      ${where}
       ORDER BY ${column} ${direction}, id DESC
       LIMIT ? OFFSET ?
     `);
@@ -159,21 +265,90 @@ export function readJobsPage(options: JobsPageOptions): JobListItem[] {
   }
 }
 
-export function countJobs(statuses?: JobStatus[]): number {
+export function countJobs(filters: JobFilters): number {
   try {
-    const filtered = normaliseStatuses(statuses);
-    if (filtered.length > 0) {
-      const stmt = db.prepare(
-        `SELECT COUNT(*) as count FROM jobs WHERE status IN (${filtered.map(() => '?').join(', ')})`,
-      );
-      const row = stmt.get(...filtered) as { count: number };
-      return row.count;
-    }
-    const row = db.prepare('SELECT COUNT(*) as count FROM jobs').get() as { count: number };
+    const { where, params } = buildJobFilter(filters);
+    const row = db.prepare(`SELECT COUNT(*) as count FROM jobs ${where}`).get(...params) as {
+      count: number;
+    };
     return row.count;
   } catch (error) {
     serverLogger.error('Error counting jobs in database:', error);
     return 0;
+  }
+}
+
+/** Status chip counts: every filter applied except status and retryable themselves. */
+export function readJobListFacets(filters: JobFilters): JobListFacets {
+  try {
+    const base = { ...filters, statuses: undefined, retryable: undefined };
+    const { where, params } = buildJobFilter(base);
+    const grouped = db
+      .prepare(`SELECT status, COUNT(*) as count FROM jobs ${where} GROUP BY status`)
+      .all(...params) as Array<{ status: string; count: number }>;
+
+    const counts = { ...EMPTY_FACETS.counts };
+    for (const row of grouped) {
+      counts[coerceStatus(row.status, 'facets')] += row.count;
+      counts.total += row.count;
+    }
+
+    const retryable = buildJobFilter({ ...base, retryable: true });
+    const { count } = db
+      .prepare(`SELECT COUNT(*) as count FROM jobs ${retryable.where}`)
+      .get(...retryable.params) as { count: number };
+
+    return { counts, retryableCount: count };
+  } catch (error) {
+    serverLogger.error('Error reading job list facets from database:', error);
+    return { counts: { ...EMPTY_FACETS.counts }, retryableCount: 0 };
+  }
+}
+
+export function readMatchingJobIds(filters: JobFilters): string[] {
+  try {
+    const { where, params } = buildJobFilter(filters);
+    const rows = db.prepare(`SELECT id FROM jobs ${where}`).all(...params) as Array<{
+      id: string;
+    }>;
+    return rows.map((row) => row.id);
+  } catch (error) {
+    serverLogger.error('Error reading matching job ids from database:', error);
+    throw new Error('Failed to read matching jobs.', { cause: error });
+  }
+}
+
+export function readJobSource(id: string): JobSource | undefined {
+  try {
+    const row = db
+      .prepare('SELECT source, sourceKeyId, sourceKeyName FROM jobs WHERE id = ?')
+      .get(id) as SourceRow | undefined;
+    return row ? toJobSource(row) : undefined;
+  } catch (error) {
+    serverLogger.error('Error reading job source from database:', error);
+    return undefined;
+  }
+}
+
+/** Keys are listed by their most recently saved name. */
+export function readApiKeyFilterOptions(): JobFilterOptions['apiKeys'] {
+  try {
+    const rows = db
+      .prepare(
+        `SELECT sourceKeyId AS keyId,
+                (SELECT j2.sourceKeyName FROM jobs j2
+                  WHERE j2.sourceKeyId = jobs.sourceKeyId
+                  ORDER BY j2.createdAt DESC LIMIT 1) AS name
+         FROM jobs
+         WHERE source = 'api_key' AND sourceKeyId IS NOT NULL
+         GROUP BY sourceKeyId
+         ORDER BY name COLLATE NOCASE`,
+      )
+      .all() as Array<{ keyId: string; name: string | null }>;
+    return rows.map((row) => ({ keyId: row.keyId, name: row.name ?? 'Unnamed key' }));
+  } catch (error) {
+    serverLogger.error('Error reading API key filter options from database:', error);
+    return [];
   }
 }
 
@@ -305,8 +480,9 @@ function insertJob(job: Omit<DatabaseJob, 'outputs'>): void {
   db.prepare(
     `
       INSERT INTO jobs (id, url, status, startTime, endTime, exitCode, downloadCount, skipCount,
-                        batchCount, queuePayload, retryOfJobId, createdAt, updatedAt)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        batchCount, queuePayload, retryOfJobId, source, sourceKeyId, sourceKeyName,
+                        createdAt, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
   ).run(
     job.id,
@@ -320,6 +496,9 @@ function insertJob(job: Omit<DatabaseJob, 'outputs'>): void {
     job.batchCount || null,
     job.queuePayload || null,
     job.retryOfJobId || null,
+    job.source?.kind ?? null,
+    job.source?.keyId ?? null,
+    job.source?.keyName ?? null,
     now,
     now,
   );
@@ -336,12 +515,18 @@ export async function createJob(job: Omit<DatabaseJob, 'outputs'>): Promise<void
 
 export function readRetrySource(id: string): RetrySourceRow | undefined {
   try {
-    return db
+    const row = db
       .prepare(
-        `SELECT id, url, status, batchCount, queuePayload, ${RETRIED_BY_SQL} AS retriedByJobId
+        `SELECT id, url, status, batchCount, queuePayload, ${RETRIED_BY_SQL} AS retriedByJobId,
+                source, sourceKeyId, sourceKeyName
          FROM jobs WHERE id = ?`,
       )
-      .get(id) as RetrySourceRow | undefined;
+      .get(id) as (Omit<RetrySourceRow, 'source'> & SourceRow) | undefined;
+    if (!row) {
+      return undefined;
+    }
+    const { source, sourceKeyId, sourceKeyName, ...rest } = row;
+    return { ...rest, source: toJobSource({ source, sourceKeyId, sourceKeyName }) };
   } catch (error) {
     serverLogger.error('Error reading retry source job from database:', error);
     return undefined;
@@ -372,11 +557,12 @@ export function createRetryJob(
   }
 }
 
-export function readRetryableFailedJobIds(limit: number): string[] {
+export function readRetryableFailedJobIds(limit: number, filters: JobFilters = {}): string[] {
   try {
+    const { where, params } = buildJobFilter({ ...filters, retryable: true });
     const rows = db
-      .prepare(`SELECT id FROM jobs WHERE ${RETRYABLE_SQL} ORDER BY createdAt, rowid LIMIT ?`)
-      .all(limit) as Array<{ id: string }>;
+      .prepare(`SELECT id FROM jobs ${where} ORDER BY createdAt, rowid LIMIT ?`)
+      .all(...params, limit) as Array<{ id: string }>;
     return rows.map((row) => row.id);
   } catch (error) {
     serverLogger.error('Error reading retryable failed jobs from database:', error);
@@ -515,8 +701,15 @@ export function deleteJobs(ids: string[]): number {
   try {
     // Foreign key constraints will automatically delete related job_outputs
     const deleteMany = db.transaction((jobIds: string[]): number => {
-      const stmt = db.prepare(`DELETE FROM jobs WHERE id IN (${jobIds.map(() => '?').join(', ')})`);
-      return stmt.run(...jobIds).changes;
+      let changes = 0;
+      for (let i = 0; i < jobIds.length; i += DELETE_CHUNK_SIZE) {
+        const chunk = jobIds.slice(i, i + DELETE_CHUNK_SIZE);
+        const stmt = db.prepare(
+          `DELETE FROM jobs WHERE id IN (${chunk.map(() => '?').join(', ')})`,
+        );
+        changes += stmt.run(...chunk).changes;
+      }
+      return changes;
     });
     return deleteMany(ids);
   } catch (error) {

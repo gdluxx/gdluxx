@@ -67,6 +67,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         args: receivedArgs,
         excludedOptions: excludedOptionIds,
         resolveSiteOptions: (url) => siteConfigManager.getCliOptionsForUrl(url),
+        source: { kind: 'web' },
       });
     } catch (error) {
       if (error instanceof BinaryUnavailableError) {
@@ -91,7 +92,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
             url: result.url,
             success: true,
             status: result.status,
-            message: result.status === 'waiting' ? 'Job added to queue' : 'Job started successfully',
+            message:
+              result.status === 'waiting' ? 'Job added to queue' : 'Job started successfully',
           }
         : {
             url: result.url,

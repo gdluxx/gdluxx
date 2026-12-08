@@ -181,6 +181,7 @@ describe('gallery-dl deployment mode restart integration', () => {
 
     await expect(
       restricted.launchUrls({
+        source: { kind: 'web' },
         urls: ['https://config.mode-flip.invalid/gallery/1'],
         args: [],
         excludedOptions: [],
@@ -195,6 +196,7 @@ describe('gallery-dl deployment mode restart integration', () => {
     expect(storedSchedule).not.toBeNull();
     await expect(
       restricted.launchUrls({
+        source: { kind: 'web' },
         urls: storedSchedule?.commandSource.urls ?? [],
         args: (storedSchedule?.commandSource.userOptions ?? []) as Array<
           [string, string | number | boolean]
@@ -206,6 +208,7 @@ describe('gallery-dl deployment mode restart integration', () => {
 
     await expect(
       restricted.launchUrls({
+        source: { kind: 'web' },
         urls: ['https://site.mode-flip.invalid/gallery/1'],
         args: [],
         excludedOptions: [],

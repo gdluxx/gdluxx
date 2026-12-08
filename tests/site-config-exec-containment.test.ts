@@ -171,6 +171,7 @@ describe('interactive launch: a stored site rule carries a prohibited option id'
     });
 
     await runtime.launchUrls({
+      source: { kind: 'web' },
       urls: ['https://unrestricted.sentinel.invalid/gallery/1'],
       args: [],
       excludedOptions: [],
@@ -181,6 +182,7 @@ describe('interactive launch: a stored site rule carries a prohibited option id'
     expect(executeGalleryDlCommandMock).toHaveBeenCalledWith(
       'https://unrestricted.sentinel.invalid/gallery/1',
       expectedArgs,
+      { kind: 'web' },
     );
   });
 
@@ -217,6 +219,7 @@ describe('interactive launch: a stored site rule carries a prohibited option id'
 
     await expect(
       launchUrls({
+        source: { kind: 'web' },
         urls: ['https://hostile.sentinel.invalid/gallery/1'],
         args: [],
         excludedOptions: [],
@@ -238,6 +241,7 @@ describe('interactive launch: a stored site rule carries a prohibited option id'
     });
 
     const results = await launchUrls({
+      source: { kind: 'web' },
       urls: ['https://benign.sentinel.invalid/gallery/1'],
       args: [],
       excludedOptions: [],

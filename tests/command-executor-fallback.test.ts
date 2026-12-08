@@ -11,6 +11,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { JobQueueHandlers } from '$lib/server/jobs/jobQueue';
 import type { QueuedExecution } from '$lib/server/jobs/queuedExecution';
+import type { JobSource } from '$lib/types/jobs';
 
 const loggerWarnMock = vi.fn();
 vi.mock('$lib/server/logger', () => ({
@@ -27,6 +28,7 @@ const setJobProcessMock = vi.fn();
 const addOutputMock = vi.fn();
 const completeJobMock = vi.fn();
 const getJobMock = vi.fn();
+const getJobSourceMock = vi.fn();
 vi.mock('$lib/server/jobs/jobManager', () => ({
   jobManager: {
     createQueuedJob: (...args: unknown[]) => createQueuedJobMock(...args),
@@ -36,6 +38,7 @@ vi.mock('$lib/server/jobs/jobManager', () => ({
     addOutput: (...args: unknown[]) => addOutputMock(...args),
     completeJob: (...args: unknown[]) => completeJobMock(...args),
     failJob: vi.fn(),
+    getJobSource: (...args: unknown[]) => getJobSourceMock(...args),
   },
 }));
 
@@ -107,6 +110,7 @@ describe('commandExecutor arming condition (fallback batch trigger)', () => {
     addOutputMock.mockResolvedValue(undefined);
     completeJobMock.mockResolvedValue(undefined);
     getJobMock.mockResolvedValue({ status: 'running' });
+    getJobSourceMock.mockResolvedValue(undefined);
     getCookieFileForUrlMock.mockResolvedValue(null);
     spawnMock.mockImplementation(() => fakePty());
   });
@@ -115,10 +119,15 @@ describe('commandExecutor arming condition (fallback batch trigger)', () => {
     const url = 'https://example.com/gallery/123';
     const cdnUrl = 'https://cdn.example.com/img.jpg';
 
-    await executeGalleryDlCommand(url, [], {
-      fallbackUrls: [cdnUrl],
-      fallbackCliArgs: [],
-    });
+    await executeGalleryDlCommand(
+      url,
+      [],
+      { kind: 'web' },
+      {
+        fallbackUrls: [cdnUrl],
+        fallbackCliArgs: [],
+      },
+    );
     await exitHandlers[0]({ exitCode: UNSUPPORTED_URL_EXIT });
 
     expect(spawnMock).toHaveBeenCalledTimes(2);
@@ -130,10 +139,15 @@ describe('commandExecutor arming condition (fallback batch trigger)', () => {
     const url = 'https://example.com/gallery/123';
     const cdnUrl = 'https://cdn.example.com/img.jpg';
 
-    await executeGalleryDlCommand(url, [], {
-      fallbackUrls: [cdnUrl],
-      fallbackCliArgs: [],
-    });
+    await executeGalleryDlCommand(
+      url,
+      [],
+      { kind: 'web' },
+      {
+        fallbackUrls: [cdnUrl],
+        fallbackCliArgs: [],
+      },
+    );
     await exitHandlers[0]({ exitCode: 0 });
 
     expect(spawnMock).toHaveBeenCalledTimes(1);
@@ -143,10 +157,15 @@ describe('commandExecutor arming condition (fallback batch trigger)', () => {
     const url = 'https://example.com/gallery/123';
     const cdnUrl = 'https://cdn.example.com/img.jpg';
 
-    await executeGalleryDlCommand(url, [], {
-      fallbackUrls: [cdnUrl],
-      fallbackCliArgs: [],
-    });
+    await executeGalleryDlCommand(
+      url,
+      [],
+      { kind: 'web' },
+      {
+        fallbackUrls: [cdnUrl],
+        fallbackCliArgs: [],
+      },
+    );
     await exitHandlers[0]({ exitCode: 1 });
 
     expect(spawnMock).toHaveBeenCalledTimes(1);
@@ -155,7 +174,7 @@ describe('commandExecutor arming condition (fallback batch trigger)', () => {
   test('unsupported exit with no options at all (e.g. /api/command/start) does not arm the batch and does not warn', async () => {
     const url = 'https://example.com/gallery/123';
 
-    await executeGalleryDlCommand(url, []);
+    await executeGalleryDlCommand(url, [], { kind: 'web' });
     await exitHandlers[0]({ exitCode: UNSUPPORTED_URL_EXIT });
 
     expect(spawnMock).toHaveBeenCalledTimes(1);
@@ -165,12 +184,17 @@ describe('commandExecutor arming condition (fallback batch trigger)', () => {
   test('unsupported exit with an empty fallbackUrls array does not arm the batch, but logs the fallbackDiagnostic warning', async () => {
     const url = 'https://example.com/gallery/123';
 
-    await executeGalleryDlCommand(url, [], {
-      fallbackUrls: [],
-      fallbackCliArgs: [],
-      fallbackDiagnostic:
-        'extension sent an empty fallbackUrls array (no direct-link candidates found)',
-    });
+    await executeGalleryDlCommand(
+      url,
+      [],
+      { kind: 'web' },
+      {
+        fallbackUrls: [],
+        fallbackCliArgs: [],
+        fallbackDiagnostic:
+          'extension sent an empty fallbackUrls array (no direct-link candidates found)',
+      },
+    );
     await exitHandlers[0]({ exitCode: UNSUPPORTED_URL_EXIT });
 
     expect(spawnMock).toHaveBeenCalledTimes(1);
@@ -182,10 +206,15 @@ describe('commandExecutor arming condition (fallback batch trigger)', () => {
   test('unsupported exit with an empty fallbackUrls array and no fallbackDiagnostic stays silent (no warn)', async () => {
     const url = 'https://example.com/gallery/123';
 
-    await executeGalleryDlCommand(url, [], {
-      fallbackUrls: [],
-      fallbackCliArgs: [],
-    });
+    await executeGalleryDlCommand(
+      url,
+      [],
+      { kind: 'web' },
+      {
+        fallbackUrls: [],
+        fallbackCliArgs: [],
+      },
+    );
     await exitHandlers[0]({ exitCode: UNSUPPORTED_URL_EXIT });
 
     expect(spawnMock).toHaveBeenCalledTimes(1);
@@ -196,10 +225,15 @@ describe('commandExecutor arming condition (fallback batch trigger)', () => {
     const url = 'https://example.com/gallery/123';
     const cdnUrl = 'https://cdn.example.com/img.jpg';
 
-    await executeGalleryDlCommand(url, [], {
-      fallbackUrls: [cdnUrl],
-      fallbackCliArgs: [],
-    });
+    await executeGalleryDlCommand(
+      url,
+      [],
+      { kind: 'web' },
+      {
+        fallbackUrls: [cdnUrl],
+        fallbackCliArgs: [],
+      },
+    );
     const originalJobId = await createQueuedJobMock.mock.results[0]?.value;
     await exitHandlers[0]({ exitCode: UNSUPPORTED_URL_EXIT });
     const batchJobId = await createQueuedJobMock.mock.results[1]?.value;
@@ -224,10 +258,15 @@ describe('commandExecutor arming condition (fallback batch trigger)', () => {
       .mockImplementationOnce(startImmediately)
       .mockRejectedValueOnce(new Error('database is locked'));
 
-    await executeGalleryDlCommand('https://example.com/gallery/123', [], {
-      fallbackUrls: ['https://cdn.example.com/img.jpg'],
-      fallbackCliArgs: [],
-    });
+    await executeGalleryDlCommand(
+      'https://example.com/gallery/123',
+      [],
+      { kind: 'web' },
+      {
+        fallbackUrls: ['https://cdn.example.com/img.jpg'],
+        fallbackCliArgs: [],
+      },
+    );
     const originalJobId = await createQueuedJobMock.mock.results[0]?.value;
     await exitHandlers[0]({ exitCode: UNSUPPORTED_URL_EXIT });
 
@@ -237,11 +276,31 @@ describe('commandExecutor arming condition (fallback batch trigger)', () => {
     });
   });
 
-  test('a non-64 failure exit leaves the job retryable', async () => {
-    await executeGalleryDlCommand('https://example.com/gallery/123', [], {
+  test('the fallback batch inherits the source of the job it takes over from', async () => {
+    const source: JobSource = { kind: 'api_key', keyId: 'key-1', keyName: 'Laptop' };
+    getJobSourceMock.mockResolvedValue(source);
+
+    await executeGalleryDlCommand('https://example.com/gallery/123', [], source, {
       fallbackUrls: ['https://cdn.example.com/img.jpg'],
       fallbackCliArgs: [],
     });
+    const originalJobId = await createQueuedJobMock.mock.results[0]?.value;
+    await exitHandlers[0]({ exitCode: UNSUPPORTED_URL_EXIT });
+
+    expect(getJobSourceMock).toHaveBeenCalledWith(originalJobId);
+    expect(createQueuedJobMock.mock.calls[1]?.[2]).toEqual(source);
+  });
+
+  test('a non-64 failure exit leaves the job retryable', async () => {
+    await executeGalleryDlCommand(
+      'https://example.com/gallery/123',
+      [],
+      { kind: 'web' },
+      {
+        fallbackUrls: ['https://cdn.example.com/img.jpg'],
+        fallbackCliArgs: [],
+      },
+    );
     const originalJobId = await createQueuedJobMock.mock.results[0]?.value;
     await exitHandlers[0]({ exitCode: 1 });
 
@@ -256,10 +315,15 @@ describe('commandExecutor arming condition (fallback batch trigger)', () => {
       status: id === 'batch-waiting' ? 'waiting' : 'running',
     }));
 
-    await executeGalleryDlCommand('https://example.com/gallery/123', [], {
-      fallbackUrls: ['https://cdn.example.com/img.jpg'],
-      fallbackCliArgs: [],
-    });
+    await executeGalleryDlCommand(
+      'https://example.com/gallery/123',
+      [],
+      { kind: 'web' },
+      {
+        fallbackUrls: ['https://cdn.example.com/img.jpg'],
+        fallbackCliArgs: [],
+      },
+    );
     const originalJobId = await createQueuedJobMock.mock.results[0]?.value;
     await exitHandlers[0]({ exitCode: UNSUPPORTED_URL_EXIT });
 

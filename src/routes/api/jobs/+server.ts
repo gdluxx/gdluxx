@@ -12,11 +12,15 @@ import { jobManager } from '$lib/server/jobs/jobManager';
 import type { RequestHandler } from './$types';
 import { createApiError, createApiResponse, handleApiError } from '$lib/server/api-utils';
 import { parseJson } from '$lib/server/validation/zod';
-import { jobsDeleteSchema, jobsQuerySchema } from '$lib/server/validation/jobs-validation';
+import {
+  JOB_FILTER_QUERY_KEYS,
+  jobsDeleteSchema,
+  jobsQuerySchema,
+} from '$lib/server/validation/jobs-validation';
 import { attachOrigins } from '$lib/server/jobs/jobOrigins';
 import { requireUser } from '$lib/server/auth/requireUser';
 
-const QUERY_KEYS = ['limit', 'offset', 'status', 'sort', 'dir', 'ids'] as const;
+const QUERY_KEYS = ['limit', 'offset', 'sort', 'dir', 'ids', ...JOB_FILTER_QUERY_KEYS];
 
 export const GET: RequestHandler = async ({ url, locals }): Promise<Response> => {
   const user = requireUser(locals);
@@ -35,20 +39,20 @@ export const GET: RequestHandler = async ({ url, locals }): Promise<Response> =>
       return createApiError(message, 400);
     }
 
-    const { limit, offset, status, sort, dir, ids } = parsed.data;
-    const { jobs, total } = ids
+    const { limit, offset, sort, dir, ids, filters } = parsed.data;
+    const result = ids
       ? await jobManager.getJobsByIds(ids)
-      : await jobManager.getJobsList({
-          limit,
-          offset,
-          statuses: status,
-          sort,
-          dir,
-        });
+      : await jobManager.getJobsList({ limit, offset, filters, sort, dir });
 
-    const enrichedJobs = attachOrigins(jobs, user.id);
+    const enrichedJobs = attachOrigins(result.jobs, user.id);
 
-    const resp = createApiResponse({ jobs: enrichedJobs, total, limit, offset });
+    const resp = createApiResponse({
+      jobs: enrichedJobs,
+      total: result.total,
+      facets: 'facets' in result ? result.facets : undefined,
+      limit,
+      offset,
+    });
     resp.headers.set('Cache-Control', 'no-store');
     return resp;
   } catch (error) {
@@ -64,9 +68,9 @@ export const DELETE: RequestHandler = async ({ request, locals }): Promise<Respo
       return parseResult.errorResponse;
     }
 
-    const { ids, all } = parseResult.data;
+    const { ids, all, filters } = parseResult.data;
     const deletedCount = all
-      ? await jobManager.deleteAllJobs()
+      ? await jobManager.deleteMatchingJobs(filters ?? {})
       : await jobManager.deleteJobs(ids ?? []);
 
     return createApiResponse({ deletedCount });

@@ -75,7 +75,7 @@ async function readEnvelope(response: Response) {
 }
 
 function fallbackOptionsFromCall(callIndex: number): GalleryDlCommandOptions | undefined {
-  return executeGalleryDlCommandMock.mock.calls[callIndex][2] as
+  return executeGalleryDlCommandMock.mock.calls[callIndex][3] as
     | GalleryDlCommandOptions
     | undefined;
 }
@@ -97,6 +97,18 @@ describe('extension external route: single-URL fallback gate, diagnostics, and s
 
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  test('jobs record the submitting API key as their source', async () => {
+    await POST({
+      request: extRequest({ urls: ['https://a.example.com/gallery/1'] }),
+    } as never);
+
+    expect(executeGalleryDlCommandMock.mock.calls[0][2]).toEqual({
+      kind: 'api_key',
+      keyId: VALID_KEY_INFO.id,
+      keyName: VALID_KEY_INFO.name,
+    });
   });
 
   test('multi-URL request with fallbackUrls logs a "Discarding" warning (the single-URL gate)', async () => {

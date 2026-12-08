@@ -81,6 +81,7 @@ export async function dispatchRun(
       args: userOptions,
       excludedOptions,
       resolveSiteOptions: async (url) => schedule.siteOptionsSnapshot[url] ?? [],
+      source: { kind: 'schedule' },
       onLaunched: (result) => {
         if (result.success && result.jobId) {
           // A failed link must not abort the remaining URLs or drop this job

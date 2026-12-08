@@ -21,6 +21,7 @@ import { getCookieFileForUrl } from '$lib/server/cookieFileManager';
 import { isUnsupportedUrlExit } from './galleryDlExit';
 import { assertConfigFileSafeForExecution } from './configGuard';
 import { ConfigExecutionBlockedError } from '$lib/server/validation/exec-policy';
+import type { JobSource } from '$lib/types/jobs';
 
 export interface CommandExecutionResult {
   success: boolean;
@@ -61,12 +62,14 @@ async function withCookieArgs(candidateUrls: string[], cliArgs: string[]): Promi
 
 async function queueExecution(
   input: QueuedExecutionInput,
+  source: JobSource | undefined,
   batchCount?: number,
 ): Promise<CommandExecutionResult> {
   try {
     const jobId = await jobManager.createQueuedJob(
       input.url,
       buildQueuedExecution(input, GALLERY_DL_MODE),
+      source,
       batchCount,
     );
     const job = await jobManager.getJob(jobId);
@@ -100,6 +103,7 @@ async function attachProcess(jobId: string, ptyProcess: IPty): Promise<boolean> 
 export async function executeGalleryDlCommand(
   url: string,
   cliArgs: string[],
+  source: JobSource,
   options?: GalleryDlCommandOptions,
 ): Promise<CommandExecutionResult> {
   // This layer reports per-URL failures as results; throwing a policy failure
@@ -114,7 +118,7 @@ export async function executeGalleryDlCommand(
     throw error;
   }
 
-  return queueExecution({ kind: 'single', url, cliArgs, options });
+  return queueExecution({ kind: 'single', url, cliArgs, options }, source);
 }
 
 async function startGalleryDlCommand(
@@ -168,6 +172,7 @@ async function startGalleryDlCommand(
               const fb = await executeGalleryDlBatchCommand(
                 options.fallbackUrls,
                 options.fallbackCliArgs ?? [],
+                await jobManager.getJobSource(jobId),
                 { cookieUrl: url },
               );
               if (fb.success && fb.jobId) {
@@ -205,9 +210,11 @@ async function startGalleryDlCommand(
   }
 }
 
+// source is undefined only for a fallback whose parent predates source tracking.
 export async function executeGalleryDlBatchCommand(
   urls: string[],
   cliArgs: string[],
+  source: JobSource | undefined,
   options?: GalleryDlBatchCommandOptions,
 ): Promise<CommandExecutionResult> {
   try {
@@ -222,6 +229,7 @@ export async function executeGalleryDlBatchCommand(
 
   return queueExecution(
     { kind: 'batch', url: 'directlink batch', urls, cliArgs, options },
+    source,
     urls.length,
   );
 }

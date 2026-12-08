@@ -403,3 +403,26 @@ export function readJobOrigins(jobIds: string[]): Map<string, JobOrigin> {
   }
   return result;
 }
+
+/**
+ * Schedules that launched at least one job still in the jobs table. Live
+ * schedules carry their current name and deleted ones (scheduleId NULL) are keyed
+ * by the name saved on their runs.
+ */
+export function readScheduleFilterOptions(): Array<{ scheduleId: string | null; name: string }> {
+  try {
+    return db
+      .prepare(
+        `SELECT sr.scheduleId AS scheduleId, COALESCE(s.name, sr.scheduleName) AS name
+         FROM schedule_runs sr
+         LEFT JOIN schedules s ON s.id = sr.scheduleId
+         WHERE EXISTS (SELECT 1 FROM schedule_run_jobs srj WHERE srj.runId = sr.id)
+         GROUP BY sr.scheduleId, CASE WHEN sr.scheduleId IS NULL THEN sr.scheduleName END
+         ORDER BY name COLLATE NOCASE`,
+      )
+      .all() as Array<{ scheduleId: string | null; name: string }>;
+  } catch (error) {
+    console.error('Failed to read schedule filter options', error);
+    return [];
+  }
+}

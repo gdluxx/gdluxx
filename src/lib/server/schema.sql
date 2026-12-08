@@ -111,7 +111,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     queuePayload TEXT DEFAULT NULL,
     retryOfJobId TEXT REFERENCES jobs(id) ON DELETE SET NULL,
     createdAt INTEGER NOT NULL,
-    updatedAt INTEGER NOT NULL
+    updatedAt INTEGER NOT NULL,
+    source TEXT CHECK (source IN ('web', 'api_key', 'schedule')),  -- NULL = unknown (pre-dates tracking)
+    sourceKeyId TEXT,                   -- deliberately no FK: the API key may be deleted
+    sourceKeyName TEXT                  -- denormalized for post-delete history
 );
 
 CREATE TABLE IF NOT EXISTS job_outputs (
@@ -211,6 +214,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_startTime ON jobs(startTime);
 CREATE INDEX IF NOT EXISTS idx_jobs_status_startTime ON jobs(status, startTime);
 CREATE INDEX IF NOT EXISTS idx_jobs_downloadCount ON jobs(downloadCount);
 CREATE INDEX IF NOT EXISTS idx_jobs_retryOf ON jobs(retryOfJobId);
+CREATE INDEX IF NOT EXISTS idx_jobs_source ON jobs(source);
 CREATE INDEX IF NOT EXISTS idx_job_outputs_jobId ON job_outputs(jobId);
 CREATE INDEX IF NOT EXISTS idx_job_outputs_timestamp ON job_outputs(timestamp);
 CREATE INDEX IF NOT EXISTS idx_job_outputs_jobId_timestamp ON job_outputs(jobId, timestamp);

@@ -224,6 +224,7 @@ describe('dispatchRun: stored schedule execution containment [REM-006]', () => {
     expect(executeGalleryDlCommandMock).toHaveBeenCalledWith(
       'https://example.test/a',
       expectedArgs,
+      { kind: 'schedule' },
     );
   });
 

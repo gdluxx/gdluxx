@@ -16,6 +16,8 @@ import { API_LIMITS } from '$lib/server/constants';
 import { jobManager, RetryJobError } from '$lib/server/jobs/jobManager';
 import { retryPreconditionError } from '$lib/server/jobs/retryPreconditions';
 import type { JobStatus } from '$lib/types/jobs';
+import { parseJsonOptional } from '$lib/server/validation/zod';
+import { jobsRetryFailedSchema } from '$lib/server/validation/jobs-validation';
 
 interface RetryResult {
   retryOfJobId: string;
@@ -25,10 +27,15 @@ interface RetryResult {
   error?: string;
 }
 
-export const POST: RequestHandler = async ({ locals }): Promise<Response> => {
+export const POST: RequestHandler = async ({ request, locals }): Promise<Response> => {
   requireUser(locals);
 
   try {
+    const parseResult = await parseJsonOptional(request, jobsRetryFailedSchema);
+    if ('errorResponse' in parseResult) {
+      return parseResult.errorResponse;
+    }
+
     const preconditionError = await retryPreconditionError();
     if (preconditionError) {
       return preconditionError;
@@ -36,6 +43,7 @@ export const POST: RequestHandler = async ({ locals }): Promise<Response> => {
 
     const failedJobIds = await jobManager.getRetryableFailedJobIds(
       API_LIMITS.MAX_RETRY_FAILED_JOBS,
+      parseResult.data.filters,
     );
     const results: RetryResult[] = [];
 

@@ -13,6 +13,7 @@ import { PATHS } from '$lib/server/constants';
 import { validateAndBuildCliArgs } from '$lib/server/validation/option-validation';
 import { executeGalleryDlCommand } from './commandExecutor';
 import { assertConfigFileSafeForExecution } from './configGuard';
+import type { JobSource } from '$lib/types/jobs';
 
 export class BinaryUnavailableError extends Error {}
 
@@ -30,6 +31,7 @@ export interface LaunchRequest {
   excludedOptions: string[];
   resolveSiteOptions: (url: string) => Promise<Array<[string, string | number | boolean]>>;
   onLaunched?: (result: LaunchResult) => void;
+  source: JobSource;
 }
 
 export function assertBinaryAvailable(): void {
@@ -62,7 +64,7 @@ export async function launchUrls(req: LaunchRequest): Promise<LaunchResult[]> {
     }
 
     const cliArgs = validateAndBuildCliArgs(mergedArgs);
-    const executed = await executeGalleryDlCommand(url, cliArgs);
+    const executed = await executeGalleryDlCommand(url, cliArgs, req.source);
 
     const result: LaunchResult =
       executed.success && executed.jobId

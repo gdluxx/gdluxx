@@ -24,7 +24,10 @@
     />
   {/snippet}
   <JobsList
-    initialJobs={data.success ? data.jobs : []}
-    initialTotal={data.success ? data.total : 0}
+    initialJobs={data.jobs}
+    initialTotal={data.total}
+    initialFacets={data.facets}
+    initialView={data.view}
+    filterOptions={data.filterOptions}
   />
 </PageLayout>

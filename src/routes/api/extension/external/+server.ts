@@ -28,6 +28,7 @@ import {
   type GalleryDlCommandOptions,
 } from '$lib/server/jobs/commandExecutor';
 import { userSettingsManager } from '$lib/server/userSettingsManager';
+import type { JobSource } from '$lib/types/jobs';
 
 interface ExternalApiRequestBody {
   urlToProcess?: unknown;
@@ -67,6 +68,11 @@ export const POST: RequestHandler = async ({ request }: RequestEvent): Promise<R
   }
 
   const userId = authResult.keyInfo?.userId ?? '';
+  const jobSource: JobSource = {
+    kind: 'api_key',
+    keyId: authResult.keyInfo?.id,
+    keyName: authResult.keyInfo?.name,
+  };
   const userSettings = userSettingsManager.getUserSettings(userId);
   const maxUrls = userSettings.maxBatchUrls;
 
@@ -192,7 +198,7 @@ export const POST: RequestHandler = async ({ request }: RequestEvent): Promise<R
       cliArgs.push(...buildDirectoryArgs(siteDirectory, customDirectory));
 
       logger.info(`Creating batch job for ${directMediaUrls.length} direct media URL(s)`);
-      const result = await executeGalleryDlBatchCommand(directMediaUrls, cliArgs);
+      const result = await executeGalleryDlBatchCommand(directMediaUrls, cliArgs, jobSource);
 
       if (result.success && result.jobId) {
         results.push({
@@ -235,7 +241,7 @@ export const POST: RequestHandler = async ({ request }: RequestEvent): Promise<R
         ? { ...fallbackOptions, fallbackCliArgs: [...cliArgs] }
         : undefined;
 
-      const result = await executeGalleryDlCommand(url, cliArgs, directFallbackOptions);
+      const result = await executeGalleryDlCommand(url, cliArgs, jobSource, directFallbackOptions);
 
       if (result.success && result.jobId) {
         results.push({
@@ -280,7 +286,7 @@ export const POST: RequestHandler = async ({ request }: RequestEvent): Promise<R
           }
         : undefined;
 
-      const result = await executeGalleryDlCommand(url, cliArgs, urlFallbackOptions);
+      const result = await executeGalleryDlCommand(url, cliArgs, jobSource, urlFallbackOptions);
 
       if (result.success && result.jobId) {
         results.push({

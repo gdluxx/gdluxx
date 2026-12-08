@@ -69,6 +69,7 @@ describe('commandLauncher.launchUrls', () => {
 
     await expect(
       launchUrls({
+        source: { kind: 'web' },
         urls: ['https://example.com/a'],
         args: [],
         excludedOptions: [],
@@ -87,6 +88,7 @@ describe('commandLauncher.launchUrls', () => {
     ]);
 
     await launchUrls({
+      source: { kind: 'web' },
       urls: ['https://example.com/a'],
       args: [['username', 'user-supplied']],
       excludedOptions: ['simulate'],
@@ -103,6 +105,7 @@ describe('commandLauncher.launchUrls', () => {
     executeGalleryDlCommandMock.mockResolvedValue({ success: true, jobId: 'job-1' });
 
     await launchUrls({
+      source: { kind: 'web' },
       urls: ['https://example.com/a'],
       args: [
         ['not-a-real-option', 'value'],
@@ -124,6 +127,7 @@ describe('commandLauncher.launchUrls', () => {
     });
 
     await launchUrls({
+      source: { kind: 'web' },
       urls: ['https://a.example', 'https://b.example', 'https://c.example'],
       args: [],
       excludedOptions: [],
@@ -141,6 +145,7 @@ describe('commandLauncher.launchUrls', () => {
     const onLaunched = vi.fn();
 
     const results = await launchUrls({
+      source: { kind: 'web' },
       urls: ['https://a.example', 'https://b.example'],
       args: [],
       excludedOptions: [],
@@ -160,6 +165,7 @@ describe('commandLauncher.launchUrls', () => {
     executeGalleryDlCommandMock.mockResolvedValue({ success: false });
 
     const results = await launchUrls({
+      source: { kind: 'web' },
       urls: ['https://example.com/a'],
       args: [],
       excludedOptions: [],
@@ -183,6 +189,7 @@ describe('commandLauncher.launchUrls deployment posture', () => {
 
     await expect(
       commandLauncher.launchUrls({
+        source: { kind: 'web' },
         urls: ['https://example.com/a'],
         args: prohibitedOptions,
         excludedOptions: [],
@@ -207,6 +214,7 @@ describe('commandLauncher.launchUrls deployment posture', () => {
     ]);
 
     await commandLauncher.launchUrls({
+      source: { kind: 'web' },
       urls: ['https://example.com/a'],
       args: options,
       excludedOptions: [],
@@ -214,7 +222,13 @@ describe('commandLauncher.launchUrls deployment posture', () => {
     });
 
     expect(expectedArgs).not.toContain(undefined);
-    expect(executeGalleryDlCommandMock).toHaveBeenCalledWith('https://example.com/a', expectedArgs);
+    expect(executeGalleryDlCommandMock).toHaveBeenCalledWith(
+      'https://example.com/a',
+      expectedArgs,
+      {
+        kind: 'web',
+      },
+    );
   });
 
   test('Unrestricted keeps Run-over-Site-Rule Map precedence for canonical ids', async () => {
@@ -235,6 +249,7 @@ describe('commandLauncher.launchUrls deployment posture', () => {
     ]);
 
     await commandLauncher.launchUrls({
+      source: { kind: 'web' },
       urls: ['https://example.com/a'],
       args: runOptions,
       excludedOptions: [],
@@ -242,7 +257,13 @@ describe('commandLauncher.launchUrls deployment posture', () => {
     });
 
     expect(expectedArgs).not.toContain(undefined);
-    expect(executeGalleryDlCommandMock).toHaveBeenCalledWith('https://example.com/a', expectedArgs);
+    expect(executeGalleryDlCommandMock).toHaveBeenCalledWith(
+      'https://example.com/a',
+      expectedArgs,
+      {
+        kind: 'web',
+      },
+    );
     expect(JSON.stringify(executeGalleryDlCommandMock.mock.calls)).not.toContain('site-exec');
   });
 });

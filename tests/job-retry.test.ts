@@ -162,6 +162,21 @@ describe('retrying a failed job', () => {
     expect(JSON.parse(row(jobId)?.queuePayload as string)).toEqual(JSON.parse(payload));
   });
 
+  test('the retry inherits the source of the failed job', async () => {
+    insertJob('keyed');
+    db.prepare(
+      "UPDATE jobs SET source = 'api_key', sourceKeyId = 'key-1', sourceKeyName = 'Laptop' WHERE id = ?",
+    ).run('keyed');
+
+    const { jobId } = await jobManager.retryJob('keyed');
+
+    expect(row(jobId)).toMatchObject({
+      source: 'api_key',
+      sourceKeyId: 'key-1',
+      sourceKeyName: 'Laptop',
+    });
+  });
+
   test('refuses jobs that are not failed', async () => {
     insertJob('done', { status: 'success' });
 
@@ -345,6 +360,36 @@ describe('POST /api/jobs/retry-failed', () => {
     ]);
     expect(readJobsSummary().retryableFailedCount).toBe(0);
     expect(readRetryableFailedJobIds(10)).not.toContain('flipped');
+  });
+
+  test('retries only the failed jobs matching the given filters', async () => {
+    insertJob('pixiv-a', { url: 'https://pixiv.test/a' });
+    insertJob('other', { url: 'https://other.test/b' });
+    insertJob('pixiv-b', { url: 'https://pixiv.test/c' });
+
+    const response = await retryFailedRoute({
+      request: new Request('http://localhost/', {
+        method: 'POST',
+        body: JSON.stringify({ filters: { q: 'pixiv' } }),
+      }),
+      locals: { user: { id: 'test-user' } },
+    } as Parameters<typeof retryFailedRoute>[0]);
+    const body = await response.json();
+
+    expect(body.data).toMatchObject({ total: 2, accepted: 2 });
+    expect(readRetryableFailedJobIds(10)).toEqual(['other']);
+  });
+
+  test('rejects an invalid filter', async () => {
+    const response = await retryFailedRoute({
+      request: new Request('http://localhost/', {
+        method: 'POST',
+        body: JSON.stringify({ filters: { source: 'bogus' } }),
+      }),
+      locals: { user: { id: 'test-user' } },
+    } as Parameters<typeof retryFailedRoute>[0]);
+
+    expect(response.status).toBe(400);
   });
 
   test('returns the precondition error without retrying anything', async () => {

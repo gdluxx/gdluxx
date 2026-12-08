@@ -51,6 +51,26 @@ const INTERIM_JOBS_SQL = `
   )
 `;
 
+// Job queue shape, before source tracking.
+const PRE_SOURCE_JOBS_SQL = `
+  CREATE TABLE jobs (
+    id TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('waiting', 'running', 'success', 'no_action', 'error')),
+    startTime INTEGER NOT NULL,
+    endTime INTEGER,
+    exitCode INTEGER,
+    downloadCount INTEGER DEFAULT 0,
+    skipCount INTEGER DEFAULT 0,
+    batchCount INTEGER DEFAULT NULL,
+    useUserConfigPath INTEGER NOT NULL DEFAULT 0,
+    queuePayload TEXT DEFAULT NULL,
+    retryOfJobId TEXT REFERENCES jobs(id) ON DELETE SET NULL,
+    createdAt INTEGER NOT NULL,
+    updatedAt INTEGER NOT NULL
+  )
+`;
+
 const DEPENDENT_TABLES_SQL = `
   CREATE TABLE job_outputs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -150,6 +170,9 @@ describe('jobs table migration', () => {
         retryOfJobId: null,
         createdAt: 100,
         updatedAt: 200,
+        source: null,
+        sourceKeyId: null,
+        sourceKeyName: null,
       },
       {
         id: 'job-2',
@@ -166,6 +189,9 @@ describe('jobs table migration', () => {
         retryOfJobId: null,
         createdAt: 300,
         updatedAt: 400,
+        source: null,
+        sourceKeyId: null,
+        sourceKeyName: null,
       },
     ]);
     expect(count(database, 'job_outputs')).toBe(2);
@@ -216,6 +242,28 @@ describe('jobs table migration', () => {
     migrateJobsTable(database);
 
     expect(jobsRootPage(database)).toBe(rootPage);
+  });
+
+  test('adds the source columns to a pre-source table without rebuilding it', () => {
+    const database = openLegacyDatabase(PRE_SOURCE_JOBS_SQL);
+    const rootPage = jobsRootPage(database);
+
+    migrateJobsTable(database);
+
+    expect(jobsRootPage(database)).toBe(rootPage);
+    const fresh = new Database(':memory:');
+    fresh.exec(SCHEMA_SQL);
+    expect(columnNames(database, 'jobs')).toEqual(columnNames(fresh, 'jobs'));
+    fresh.close();
+    expect(
+      database.prepare('SELECT source, sourceKeyId, sourceKeyName FROM jobs ORDER BY id').all(),
+    ).toEqual([
+      { source: null, sourceKeyId: null, sourceKeyName: null },
+      { source: null, sourceKeyId: null, sourceKeyName: null },
+    ]);
+    expect(() =>
+      database.prepare("UPDATE jobs SET source = 'bogus' WHERE id = 'job-1'").run(),
+    ).toThrow(/CHECK constraint/);
   });
 
   test('does nothing on a fresh database', () => {

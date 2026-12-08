@@ -65,7 +65,7 @@ function extRequest(body: unknown): Request {
 }
 
 function fallbackOptionsFromCall(callIndex: number): GalleryDlCommandOptions | undefined {
-  return executeGalleryDlCommandMock.mock.calls[callIndex][2] as
+  return executeGalleryDlCommandMock.mock.calls[callIndex][3] as
     | GalleryDlCommandOptions
     | undefined;
 }
@@ -149,7 +149,7 @@ describe('extension external route: deployment posture for structured site optio
     expect(executeGalleryDlCommandMock).toHaveBeenCalledTimes(1);
     const call = executeGalleryDlCommandMock.mock.calls[0];
     expect(call[1]).toEqual(expectedArgs);
-    expect((call[2] as GalleryDlCommandOptions).fallbackCliArgs).toEqual(expectedArgs);
+    expect((call[3] as GalleryDlCommandOptions).fallbackCliArgs).toEqual(expectedArgs);
   });
 });
 
@@ -420,7 +420,7 @@ describe('extension external route: direct-media branches get site-config CLI op
     expect(executeGalleryDlCommandMock).toHaveBeenCalledTimes(1);
     const call = executeGalleryDlCommandMock.mock.calls[0];
     const primaryCliArgs = call[1] as string[];
-    const fallback = call[2] as GalleryDlCommandOptions | undefined;
+    const fallback = call[3] as GalleryDlCommandOptions | undefined;
 
     expect(primaryCliArgs).toEqual(['--retries', '5', '-o', 'directory=["example.com"]']);
     expect(fallback?.fallbackCliArgs).toEqual(primaryCliArgs);

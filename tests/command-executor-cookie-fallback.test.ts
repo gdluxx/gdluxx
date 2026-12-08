@@ -29,6 +29,7 @@ vi.mock('$lib/server/jobs/jobManager', () => ({
     addOutput: (...args: unknown[]) => addOutputMock(...args),
     completeJob: (...args: unknown[]) => completeJobMock(...args),
     failJob: vi.fn(),
+    getJobSource: async () => undefined,
   },
 }));
 
@@ -117,10 +118,15 @@ describe('cookie resolution for the direct-link fallback batch', () => {
       url === pageUrl ? pageCookieFile : null,
     );
 
-    await executeGalleryDlCommand(pageUrl, [], {
-      fallbackUrls: [cdnUrl],
-      fallbackCliArgs: [],
-    });
+    await executeGalleryDlCommand(
+      pageUrl,
+      [],
+      { kind: 'web' },
+      {
+        fallbackUrls: [cdnUrl],
+        fallbackCliArgs: [],
+      },
+    );
     expect(exitHandlers).toHaveLength(1);
     getCookieFileForUrlMock.mockClear();
     await exitHandlers[0]({ exitCode: UNSUPPORTED_URL_EXIT });
@@ -140,10 +146,15 @@ describe('cookie resolution for the direct-link fallback batch', () => {
       url === cdnUrl ? cdnCookieFile : null,
     );
 
-    await executeGalleryDlCommand(pageUrl, [], {
-      fallbackUrls: [cdnUrl],
-      fallbackCliArgs: [],
-    });
+    await executeGalleryDlCommand(
+      pageUrl,
+      [],
+      { kind: 'web' },
+      {
+        fallbackUrls: [cdnUrl],
+        fallbackCliArgs: [],
+      },
+    );
     getCookieFileForUrlMock.mockClear();
     await exitHandlers[0]({ exitCode: UNSUPPORTED_URL_EXIT });
 
@@ -158,10 +169,15 @@ describe('cookie resolution for the direct-link fallback batch', () => {
 
     getCookieFileForUrlMock.mockResolvedValue(null);
 
-    await executeGalleryDlCommand(pageUrl, [], {
-      fallbackUrls: [cdnUrl],
-      fallbackCliArgs: [],
-    });
+    await executeGalleryDlCommand(
+      pageUrl,
+      [],
+      { kind: 'web' },
+      {
+        fallbackUrls: [cdnUrl],
+        fallbackCliArgs: [],
+      },
+    );
     await exitHandlers[0]({ exitCode: UNSUPPORTED_URL_EXIT });
 
     expect(batchProcessArgs(1)).not.toContain('--cookies');
@@ -172,10 +188,15 @@ describe('cookie resolution for the direct-link fallback batch', () => {
     const cdnUrl = 'https://cdn-assets.other-provider.net/img.jpg';
     const overrideArgs = ['--cookies', 'somefile.txt'];
 
-    await executeGalleryDlCommand(pageUrl, [], {
-      fallbackUrls: [cdnUrl],
-      fallbackCliArgs: overrideArgs,
-    });
+    await executeGalleryDlCommand(
+      pageUrl,
+      [],
+      { kind: 'web' },
+      {
+        fallbackUrls: [cdnUrl],
+        fallbackCliArgs: overrideArgs,
+      },
+    );
     getCookieFileForUrlMock.mockClear();
     await exitHandlers[0]({ exitCode: UNSUPPORTED_URL_EXIT });
 
@@ -189,7 +210,7 @@ describe('cookie resolution for the direct-link fallback batch', () => {
     const cookieFile = '/data/cookies/cdn1.example.net.txt';
     getCookieFileForUrlMock.mockResolvedValue(cookieFile);
 
-    const result = await executeGalleryDlBatchCommand([urlA, urlB], []);
+    const result = await executeGalleryDlBatchCommand([urlA, urlB], [], { kind: 'web' });
 
     expect(result.success).toBe(true);
     expect(getCookieFileForUrlMock).toHaveBeenCalledTimes(1);
@@ -202,7 +223,7 @@ describe('cookie resolution for the direct-link fallback batch', () => {
     const cookieFile = '/data/cookies/example.com.txt';
     getCookieFileForUrlMock.mockResolvedValue(cookieFile);
 
-    await executeGalleryDlBatchCommand([url], [], { cookieUrl: url });
+    await executeGalleryDlBatchCommand([url], [], { kind: 'web' }, { cookieUrl: url });
 
     expect(getCookieFileForUrlMock).toHaveBeenCalledTimes(1);
     expect(getCookieFileForUrlMock).toHaveBeenCalledWith(url);

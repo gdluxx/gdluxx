@@ -28,18 +28,25 @@ import {
   readWaitingJobs,
   readRetrySource,
   readRetryableFailedJobIds,
+  readJobListFacets,
+  readMatchingJobIds,
+  readJobSource,
   createRetryJob,
   type JobsPageOptions,
 } from './jobsManager';
 import {
   isActiveJobStatus,
+  type JobFilters,
+  type JobListFacets,
   type JobListItem,
+  type JobSource,
   type JobStatus,
   type JobsSummary,
 } from '$lib/types/jobs';
 import { GALLERY_DL_MODE } from '$lib/server/galleryDlMode';
 import { jobQueue } from './jobQueue';
 import { parseQueuedExecution, type QueuedExecution } from './queuedExecution';
+import { hasActiveFilter } from '$lib/utils/jobFilters';
 
 export interface JobOutput {
   type: 'info' | 'stdout' | 'stderr' | 'error' | 'fatal' | 'status';
@@ -206,6 +213,7 @@ class JobManager {
   async createQueuedJob(
     url: string,
     payload: QueuedExecution,
+    source: JobSource | undefined,
     batchCount?: number,
   ): Promise<string> {
     await this.initializationPromise;
@@ -220,6 +228,7 @@ class JobManager {
       skipCount: 0,
       batchCount,
       queuePayload: JSON.stringify(payload),
+      source,
     });
 
     this.enqueue(job);
@@ -263,6 +272,7 @@ class JobManager {
       batchCount,
       queuePayload: JSON.stringify(parsed.payload),
       retryOfJobId: id,
+      source: source.source,
     });
     if (!created) {
       throw new RetryJobError('This job is no longer retryable.', 409);
@@ -273,9 +283,14 @@ class JobManager {
     return { jobId: job.id, status: job.status };
   }
 
-  async getRetryableFailedJobIds(limit: number): Promise<string[]> {
+  async getRetryableFailedJobIds(limit: number, filters?: JobFilters): Promise<string[]> {
     await this.initializationPromise;
-    return readRetryableFailedJobIds(limit);
+    return readRetryableFailedJobIds(limit, filters);
+  }
+
+  async getJobSource(id: string): Promise<JobSource | undefined> {
+    await this.initializationPromise;
+    return readJobSource(id);
   }
 
   /** Only the queue calls this, and it starts after initialization. */
@@ -331,11 +346,14 @@ class JobManager {
     };
   }
 
-  async getJobsList(options: JobsPageOptions): Promise<{ jobs: JobListItem[]; total: number }> {
+  async getJobsList(
+    options: JobsPageOptions,
+  ): Promise<{ jobs: JobListItem[]; total: number; facets: JobListFacets }> {
     await this.initializationPromise;
     const jobs = readJobsPage(options);
-    const total = countJobs(options.statuses);
-    return { jobs, total };
+    const total = countJobs(options.filters);
+    const facets = readJobListFacets(options.filters);
+    return { jobs, total, facets };
   }
 
   async getJobsByIds(ids: string[]): Promise<{ jobs: JobListItem[]; total: number }> {
@@ -647,6 +665,15 @@ class JobManager {
       logger.warn('Failed to bulk delete jobs from database:', error);
       return 0;
     }
+  }
+
+  /** With no active filter this is deleteAllJobs; otherwise matches go through deleteJobs. */
+  async deleteMatchingJobs(filters: JobFilters): Promise<number> {
+    await this.initializationPromise;
+    if (!hasActiveFilter(filters)) {
+      return this.deleteAllJobs();
+    }
+    return this.deleteJobs(readMatchingJobIds(filters));
   }
 
   async deleteAllJobs(): Promise<number> {

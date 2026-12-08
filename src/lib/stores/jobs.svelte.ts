@@ -12,10 +12,13 @@ import { browser } from '$app/environment';
 import type { JobOutput } from '$lib/server/jobs/jobManager';
 import {
   isActiveJobStatus,
+  type JobFilters,
+  type JobListFacets,
   type JobListItem,
   type JobStatus,
   type JobsSummary,
 } from '$lib/types/jobs';
+import { filtersToApiParams, hasActiveFilter } from '$lib/utils/jobFilters';
 import type { OptionWithSource } from '$lib/types/command-form';
 import { clientLogger as logger } from '$lib/client/logger';
 
@@ -66,11 +69,13 @@ interface NewJob {
   retryOfJobId?: string;
 }
 
-interface ListParams {
-  statuses: JobStatus[] | undefined;
+export interface ListParams {
+  filters: JobFilters;
   sort: 'time' | 'downloads';
   dir: 'asc' | 'desc';
 }
+
+const DEFAULT_LIST_PARAMS: ListParams = { filters: {}, sort: 'time', dir: 'desc' };
 
 const LIST_PAGE_SIZE = 50;
 const QUEUE_POLL_INTERVAL_MS = 3000;
@@ -92,7 +97,10 @@ let listTotal = $state(0);
 let listOffset = $state(0);
 let listLoading = $state(false);
 let listLoadingMore = $state(false);
-let listParams = $state<ListParams>({ statuses: undefined, sort: 'time', dir: 'desc' });
+let listParams = $state<ListParams>(DEFAULT_LIST_PARAMS);
+let listFacets = $state<JobListFacets | null>(null);
+// Newest reset wins; responses from superseded requests are dropped.
+let listRequestId = 0;
 
 // Cheap, always-fresh aggregate counts/totals for the whole job set
 let summary = $state<JobsSummary>(zeroSummary());
@@ -117,12 +125,18 @@ const totalSkips = $derived(summary.totals.skips);
 const hasMoreListJobs = $derived(listJobs.length < listTotal);
 
 function buildListQuery(offset: number): string {
-  const parts = [`limit=${LIST_PAGE_SIZE}`, `offset=${offset}`];
-  if (listParams.statuses && listParams.statuses.length > 0) {
-    parts.push(`status=${encodeURIComponent(listParams.statuses.join(','))}`);
-  }
-  parts.push(`sort=${listParams.sort}`, `dir=${listParams.dir}`);
-  return `/api/jobs?${parts.join('&')}`;
+  const params = filtersToApiParams(listParams.filters);
+  params.set('limit', String(LIST_PAGE_SIZE));
+  params.set('offset', String(offset));
+  params.set('sort', listParams.sort);
+  params.set('dir', listParams.dir);
+  return `/api/jobs?${params}`;
+}
+
+function filtersBody(): Record<string, string> | undefined {
+  return hasActiveFilter(listParams.filters)
+    ? Object.fromEntries(filtersToApiParams(listParams.filters))
+    : undefined;
 }
 
 async function loadListPage(reset: boolean): Promise<void> {
@@ -130,9 +144,6 @@ async function loadListPage(reset: boolean): Promise<void> {
     return;
   }
   if (reset) {
-    if (listLoading) {
-      return;
-    }
     listLoading = true;
   } else {
     if (listLoadingMore || listLoading || listJobs.length >= listTotal) {
@@ -141,13 +152,22 @@ async function loadListPage(reset: boolean): Promise<void> {
     listLoadingMore = true;
   }
 
+  const requestId = reset ? ++listRequestId : listRequestId;
   const offset = reset ? 0 : listOffset;
 
   try {
     const response = await fetch(buildListQuery(offset));
     const payload = await response.json();
+    if (requestId !== listRequestId) {
+      return;
+    }
     if (payload.success && payload.data) {
-      const { jobs: pageJobs, total } = payload.data as { jobs: JobListItem[]; total: number };
+      const {
+        jobs: pageJobs,
+        total,
+        facets,
+      } = payload.data as { jobs: JobListItem[]; total: number; facets?: JobListFacets };
+      listFacets = facets ?? null;
       if (reset) {
         listJobs = pageJobs;
       } else {
@@ -162,8 +182,10 @@ async function loadListPage(reset: boolean): Promise<void> {
   } catch (error) {
     logger.error('Failed to load jobs list:', error);
   } finally {
-    listLoading = false;
-    listLoadingMore = false;
+    if (requestId === listRequestId) {
+      listLoading = false;
+      listLoadingMore = false;
+    }
   }
 }
 
@@ -171,13 +193,8 @@ function loadMore(): Promise<void> {
   return loadListPage(false);
 }
 
-function setStatusFilter(statuses: JobStatus[] | undefined): void {
-  listParams = { ...listParams, statuses };
-  void loadListPage(true);
-}
-
-function setSort(sort: 'time' | 'downloads', dir: 'asc' | 'desc'): void {
-  listParams = { ...listParams, sort, dir };
+function setListParams(params: ListParams): void {
+  listParams = params;
   void loadListPage(true);
 }
 
@@ -238,19 +255,22 @@ function addNewJob(newJob: NewJob, isVisible: boolean): void {
     isVisible,
   };
 
-  listJobs.unshift({
-    id: newJob.id,
-    url: newJob.url,
-    status: newJob.status,
-    startTime,
-    downloadCount: 0,
-    skipCount: 0,
-    batchCount: newJob.batchCount,
-    retryOfJobId: newJob.retryOfJobId,
-    retryable: false,
-  });
-  listTotal += 1;
-  listOffset += 1;
+  // The new job may not match an active filter so it appears on the next reload
+  if (!hasActiveFilter(listParams.filters)) {
+    listJobs.unshift({
+      id: newJob.id,
+      url: newJob.url,
+      status: newJob.status,
+      startTime,
+      downloadCount: 0,
+      skipCount: 0,
+      batchCount: newJob.batchCount,
+      retryOfJobId: newJob.retryOfJobId,
+      retryable: false,
+    });
+    listTotal += 1;
+    listOffset += 1;
+  }
 
   summary.counts[newJob.status] += 1;
   summary.counts.total += 1;
@@ -748,23 +768,29 @@ async function deleteJobsBulk(ids: string[]): Promise<void> {
   }
 }
 
+// Deletes every job matching the active filters, or every job when none is active.
 async function deleteAllJobs(): Promise<void> {
   if (!browser) {
     return;
   }
 
+  const filters = filtersBody();
   try {
     const response = await fetch('/api/jobs', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ all: true }),
+      body: JSON.stringify({ all: true, filters }),
     });
     const data = await response.json();
     if (data.success) {
-      for (const job of Object.values(detailJobs)) {
-        job.eventSource?.close();
+      // A filtered delete leaves unmatched detail jobs alone. The queue poll
+      // drops any that were deleted.
+      if (!filters) {
+        for (const job of Object.values(detailJobs)) {
+          job.eventSource?.close();
+        }
+        detailJobs = {};
       }
-      detailJobs = {};
 
       await Promise.all([loadSummary(), loadListPage(true)]);
     }
@@ -779,7 +805,11 @@ async function retryAllFailedJobs(): Promise<RetryAllFailedJobsResult> {
   }
 
   try {
-    const response = await fetch('/api/jobs/retry-failed', { method: 'POST' });
+    const response = await fetch('/api/jobs/retry-failed', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filters: filtersBody() }),
+    });
     const payload = await response.json();
     if (!response.ok || !payload.success || !payload.data) {
       return { success: false, error: payload.error ?? 'Failed to retry failed jobs.' };
@@ -911,8 +941,17 @@ function reconnectToRunningJobs(): void {
   scheduleQueuePoll();
 }
 
-function initializeWithJobs(jobs: JobListItem[], total: number): void {
-  listParams = { statuses: undefined, sort: 'time', dir: 'desc' };
+function initializeWithJobs(
+  jobs: JobListItem[],
+  total: number,
+  params: ListParams = DEFAULT_LIST_PARAMS,
+  facets: JobListFacets | null = null,
+): void {
+  listRequestId += 1;
+  listLoading = false;
+  listLoadingMore = false;
+  listParams = params;
+  listFacets = facets;
   listJobs = jobs;
   listTotal = total;
   listOffset = jobs.length;
@@ -978,10 +1017,12 @@ export const jobStore = {
   get listParams() {
     return listParams;
   },
+  get listFacets() {
+    return listFacets;
+  },
   loadListPage,
   loadMore,
-  setStatusFilter,
-  setSort,
+  setListParams,
 
   // Summary
   get summary() {

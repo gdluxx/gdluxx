@@ -10,15 +10,26 @@
 
 <script lang="ts">
   import { fade } from 'svelte/transition';
-  import { onMount } from 'svelte';
+  import { untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { resolve } from '$app/paths';
-  import { jobStore } from '$lib/stores/jobs.svelte';
+  import { replaceState } from '$app/navigation';
+  import { page } from '$app/state';
+  import { jobStore, type ListParams } from '$lib/stores/jobs.svelte';
   import { Button, Chip, Info, ConfirmModal, Toggle, Tooltip } from '$lib/components/ui';
   import { Icon } from '$lib/components/index';
-  import type { JobListItem, JobStatus } from '$lib/types/jobs';
+  import type { JobFilterOptions, JobListFacets, JobListItem, JobStatus } from '$lib/types/jobs';
   import { getStatusColor, getStatusText } from '$lib/utils/jobStatus';
+  import {
+    DEFAULT_JOB_LIST_VIEW,
+    hasActiveFilter,
+    hasCustomDateRange,
+    viewToFilters,
+    viewToSearchParams,
+    type JobListView,
+  } from '$lib/utils/jobFilters';
   import { toastStore } from '$lib/stores/toast';
+  import JobsFilterBar from './JobsFilterBar.svelte';
 
   const tooltip = $state({
     visible: false,
@@ -30,45 +41,74 @@
   interface Props {
     initialJobs?: JobListItem[];
     initialTotal?: number;
+    initialFacets?: JobListFacets | null;
+    initialView?: JobListView;
+    filterOptions?: JobFilterOptions;
   }
 
-  const { initialJobs = [], initialTotal = 0 }: Props = $props();
+  const {
+    initialJobs = [],
+    initialTotal = 0,
+    initialFacets = null,
+    initialView = DEFAULT_JOB_LIST_VIEW,
+    filterOptions = { schedules: [], apiKeys: [] },
+  }: Props = $props();
 
   let showDeleteConfirm = $state(false);
   let retryingFailedJobs = $state(false);
   let deleteAction = $state<'single' | 'all' | 'selected'>('all');
   let jobToDelete = $state<string | null>(null);
-  let sortNewestFirst = $state(true);
-  let sortBy = $state<'time' | 'downloads'>('time');
+  let view = $derived<JobListView>(initialView);
   const selectedJobs = new SvelteSet<string>();
-  const activeFilters = new SvelteSet<string>(['all']);
 
   // Filtering and sorting happen server-side; this is simply the currently
   // loaded page of rows for the active filter/sort.
   const jobs = $derived(jobStore.listJobs);
+  const sortNewestFirst = $derived(view.dir === 'desc');
+  const isFiltered = $derived(hasActiveFilter(viewToFilters(view)));
+  // Status and retryable are excluded. Facets count within everything else.
+  const narrowsFacets = $derived(
+    view.q !== '' || [view.range, view.fromDate, view.toDate, view.source].some((v) => v !== null),
+  );
+  const facets = $derived(narrowsFacets ? jobStore.listFacets : null);
+  const statusCounts = $derived(facets?.counts ?? jobStore.summary.counts);
+  const retryableCount = $derived(facets?.retryableCount ?? jobStore.summary.retryableFailedCount);
 
-  function toggleFilter(filterType: string) {
-    if (filterType === 'all') {
-      activeFilters.clear();
-      activeFilters.add('all');
-    } else {
-      activeFilters.delete('all');
+  function toListParams(next: JobListView): ListParams {
+    return { filters: viewToFilters(next), sort: next.sort, dir: next.dir };
+  }
 
-      if (activeFilters.has(filterType)) {
-        activeFilters.delete(filterType);
-        if (activeFilters.size === 0) {
-          activeFilters.add('all');
-        }
-      } else {
-        activeFilters.add(filterType);
-      }
-    }
+  function syncUrl() {
+    const query = viewToSearchParams(view).toString();
+    // page.url.pathname already carries the base path, which is all resolve() adds.
+    // eslint-disable-next-line svelte/no-navigation-without-resolve
+    replaceState(`${page.url.pathname}${query ? `?${query}` : ''}`, page.state);
+  }
+
+  function applyView(patch: Partial<JobListView>) {
+    view = { ...view, ...patch };
     selectedJobs.clear();
+    syncUrl();
+    jobStore.setListParams(toListParams(view));
+  }
 
-    const statuses = activeFilters.has('all')
-      ? undefined
-      : (Array.from(activeFilters) as JobStatus[]);
-    jobStore.setStatusFilter(statuses);
+  function clearFilters() {
+    applyView({ ...DEFAULT_JOB_LIST_VIEW, sort: view.sort, dir: view.dir });
+  }
+
+  function toggleStatus(status: JobStatus) {
+    const statuses = view.statuses.includes(status)
+      ? view.statuses.filter((s) => s !== status)
+      : [...view.statuses, status];
+    applyView({ statuses });
+  }
+
+  function hostOf(url: string): string | null {
+    try {
+      return new URL(url).hostname.replace(/^www\./, '');
+    } catch {
+      return null;
+    }
   }
 
   const selectedCount = $derived(selectedJobs.size);
@@ -77,11 +117,10 @@
 
   const jobsHeaderLabel = $derived.by(() => {
     const total = jobStore.jobCount;
-    const matching = jobStore.listTotal;
-    if (activeFilters.has('all') || activeFilters.size === 0) {
+    if (!isFiltered) {
       return `${total} ${total === 1 ? 'job' : 'jobs'}`;
     }
-    return `${matching} of ${total}`;
+    return `${jobStore.listTotal} of ${total}`;
   });
 
   function getStatusTooltip(job: JobListItem): string {
@@ -168,13 +207,11 @@
   }
 
   function toggleSort() {
-    sortNewestFirst = !sortNewestFirst;
-    jobStore.setSort(sortBy, sortNewestFirst ? 'desc' : 'asc');
+    applyView({ dir: sortNewestFirst ? 'asc' : 'desc' });
   }
 
-  function setSortBy(newSortBy: 'time' | 'downloads') {
-    sortBy = newSortBy;
-    jobStore.setSort(sortBy, sortNewestFirst ? 'desc' : 'asc');
+  function setSortBy(sort: 'time' | 'downloads') {
+    applyView({ sort });
   }
 
   function toggleJobSelection(jobId: string) {
@@ -219,10 +256,23 @@
     jobToDelete = null;
   }
 
-  // Seed the store with the server-rendered first page, then let it fetch
-  // the summary and reconnect to any running jobs.
-  onMount(() => {
-    jobStore.initializeWithJobs(initialJobs, initialTotal);
+  // Re-seeds on mount and on any real navigation to /jobs (load re-runs);
+  // replaceState from applyView does not re-run load, so it never lands here.
+  $effect(() => {
+    const seed = {
+      jobs: initialJobs,
+      total: initialTotal,
+      facets: initialFacets,
+      view: initialView,
+    };
+    untrack(() => {
+      selectedJobs.clear();
+      jobStore.initializeWithJobs(seed.jobs, seed.total, toListParams(seed.view), seed.facets);
+      // The server resolved custom dates in its own timezone. Refetch in ours.
+      if (hasCustomDateRange(seed.view)) {
+        void jobStore.loadListPage(true);
+      }
+    });
   });
 </script>
 
@@ -240,13 +290,22 @@
       </h2>
     </div>
 
+    <JobsFilterBar
+      {view}
+      {filterOptions}
+      {retryableCount}
+      {isFiltered}
+      onChange={applyView}
+      onClear={clearFilters}
+    />
+
     <!-- Statistics -->
     <div class="mb-4 grid grid-cols-3 gap-3 lg:grid-cols-7">
       <!-- waiting card -->
       <button
-        onclick={() => toggleFilter('waiting')}
+        onclick={() => toggleStatus('waiting')}
         class={`cursor-pointer rounded-surface border px-3 py-1.5 text-foreground ${
-          activeFilters.has('waiting')
+          view.statuses.includes('waiting')
             ? 'border-warning bg-warning/10'
             : 'bg-surface-elevated border-strong hover:border-warning hover:bg-warning-hover/10'
         }`}
@@ -256,15 +315,15 @@
           <span class="text-base font-medium text-accent-foreground">Waiting</span>
         </div>
         <div class="mt-1 flex justify-center text-xl font-semibold text-primary">
-          {jobStore.waitingJobCount}
+          {statusCounts.waiting}
         </div>
       </button>
 
       <!-- running card -->
       <button
-        onclick={() => toggleFilter('running')}
+        onclick={() => toggleStatus('running')}
         class={`cursor-pointer rounded-surface border px-3 py-1.5 text-foreground ${
-          activeFilters.has('running')
+          view.statuses.includes('running')
             ? 'border-info bg-info/10'
             : 'bg-surface-elevated border-strong hover:border-info hover:bg-info-hover/10'
         }`}
@@ -274,15 +333,15 @@
           <span class="text-base font-medium text-accent-foreground">Running</span>
         </div>
         <div class="mt-1 flex justify-center text-xl font-semibold text-primary">
-          {jobStore.runningJobCount}
+          {statusCounts.running}
         </div>
       </button>
 
       <!-- success card -->
       <button
-        onclick={() => toggleFilter('success')}
+        onclick={() => toggleStatus('success')}
         class={`cursor-pointer rounded-surface border px-3 py-1.5 text-foreground ${
-          activeFilters.has('success')
+          view.statuses.includes('success')
             ? 'border-success bg-success/10'
             : 'bg-surface-elevated border-strong hover:border-success hover:bg-success-hover/10'
         }`}
@@ -292,15 +351,15 @@
           <span class="text-base font-medium text-accent-foreground">Success</span>
         </div>
         <div class="mt-1 flex justify-center text-xl font-semibold text-primary">
-          {jobStore.successJobCount}
+          {statusCounts.success}
         </div>
       </button>
 
       <!-- skips card -->
       <button
-        onclick={() => toggleFilter('no_action')}
+        onclick={() => toggleStatus('no_action')}
         class={`cursor-pointer rounded-surface border px-3 py-1.5 text-foreground ${
-          activeFilters.has('no_action')
+          view.statuses.includes('no_action')
             ? 'border-warning bg-warning/10'
             : 'bg-surface-elevated border-strong hover:border-warning hover:bg-warning-hover/10'
         }`}
@@ -310,15 +369,15 @@
           <span class="text-base font-medium text-accent-foreground">Skipped</span>
         </div>
         <div class="mt-1 flex justify-center text-xl font-semibold text-primary">
-          {jobStore.noActionJobCount}
+          {statusCounts.no_action}
         </div>
       </button>
 
       <!-- error card -->
       <button
-        onclick={() => toggleFilter('error')}
+        onclick={() => toggleStatus('error')}
         class={`cursor-pointer rounded-surface border px-3 py-1.5 text-foreground ${
-          activeFilters.has('error')
+          view.statuses.includes('error')
             ? 'border-error bg-error/10'
             : 'bg-surface-elevated border-strong hover:border-error hover:bg-error-hover/10'
         }`}
@@ -328,7 +387,7 @@
           <span class="text-base font-medium text-accent-foreground">Errors</span>
         </div>
         <div class="mt-1 flex justify-center text-xl font-semibold text-primary">
-          {jobStore.errorJobCount}
+          {statusCounts.error}
         </div>
       </button>
 
@@ -410,7 +469,7 @@
               onclick={() => setSortBy('time')}
               aria-label={`Sort by date, ${sortNewestFirst ? 'newest' : 'oldest'} first`}
               disabled={jobs.length === 0}
-              variant={`${sortBy === 'time' ? 'primary' : 'outline-primary'}`}
+              variant={`${view.sort === 'time' ? 'primary' : 'outline-primary'}`}
               size="sm"
               title=""
             >
@@ -425,7 +484,7 @@
               onclick={() => setSortBy('downloads')}
               aria-label={`Sort by downloads, ${sortNewestFirst ? 'most' : 'fewest'} first`}
               disabled={jobs.length === 0}
-              variant={`${sortBy === 'downloads' ? 'primary' : 'outline-primary'}`}
+              variant={`${view.sort === 'downloads' ? 'primary' : 'outline-primary'}`}
               size="sm"
               title=""
             >
@@ -438,26 +497,33 @@
         </div>
 
         <div class="flex items-center gap-2 sm:ml-auto">
-          {#if jobStore.summary.retryableFailedCount > 0}
+          {#if retryableCount > 0}
             <Button
               name="Retry All Failed Jobs"
               onclick={retryAllFailedJobs}
-              aria-label="Retry All Failed Jobs"
+              aria-label={isFiltered ? 'Retry Matching Failed Jobs' : 'Retry All Failed Jobs'}
               variant="outline-primary"
               size="sm"
               disabled={retryingFailedJobs}
             >
-              {retryingFailedJobs ? 'Retrying...' : 'Retry All Failed'}
+              {#if retryingFailedJobs}
+                Retrying...
+              {:else if isFiltered}
+                Retry {retryableCount} Matching Failed
+              {:else}
+                Retry All Failed
+              {/if}
             </Button>
           {/if}
           <Button
             name="Delete All Jobs"
             onclick={deleteAllJobs}
-            aria-label="Delete All Jobs"
+            aria-label={isFiltered ? 'Delete Matching Jobs' : 'Delete All Jobs'}
             variant="outline-danger"
             size="sm"
+            disabled={isFiltered && jobStore.listTotal === 0}
           >
-            Delete All
+            {isFiltered ? `Delete ${jobStore.listTotal} Matching` : 'Delete All'}
           </Button>
         </div>
       </div>
@@ -467,7 +533,9 @@
   <!-- Job list -->
   <div class="mt-2 overflow-y-auto">
     {#if jobs.length === 0}
-      <div class="p-8 text-center text-foreground">No jobs to display</div>
+      <div class="p-8 text-center text-foreground">
+        {isFiltered ? 'No jobs match these filters' : 'No jobs to display'}
+      </div>
     {:else}
       {#each jobs as job (job.id)}
         <div class="data-list-item mt-2 flex items-center justify-between">
@@ -558,8 +626,35 @@
               </span>
             </button>
           </div>
+          {#if hostOf(job.url)}
+            {@const host = hostOf(job.url)}
+            <Tooltip content={`Show only jobs matching ${host}`}>
+              <button
+                type="button"
+                class="hidden max-w-40 flex-shrink-0 cursor-pointer truncate text-xs text-muted-foreground hover:text-primary hover:underline sm:inline"
+                aria-label={`Show only jobs matching ${host}`}
+                onclick={() => applyView({ q: host ?? '' })}
+              >
+                {host}
+              </button>
+            </Tooltip>
+          {/if}
+          {#if job.source === 'api_key'}
+            <div class="ml-2 flex flex-shrink-0 items-center gap-1.5">
+              <Chip
+                label="API key"
+                variant="outline-info"
+                size="sm"
+              />
+              {#if job.sourceKeyName}
+                <span class="max-w-32 truncate text-xs text-muted-foreground">
+                  {job.sourceKeyName}
+                </span>
+              {/if}
+            </div>
+          {/if}
           {#if job.origin}
-            <div class="flex flex-shrink-0 items-center gap-1.5">
+            <div class="ml-2 flex flex-shrink-0 items-center gap-1.5">
               <Chip
                 label="Scheduled"
                 variant="outline-info"
@@ -630,12 +725,16 @@
 <ConfirmModal
   show={showDeleteConfirm}
   title={deleteAction === 'all'
-    ? 'Delete all jobs?'
+    ? isFiltered
+      ? 'Delete matching jobs?'
+      : 'Delete all jobs?'
     : deleteAction === 'selected'
       ? 'Delete selected jobs?'
       : 'Delete job?'}
   confirmText={deleteAction === 'all'
-    ? 'Delete all jobs'
+    ? isFiltered
+      ? `Delete ${jobStore.listTotal} jobs`
+      : 'Delete all jobs'
     : deleteAction === 'selected'
       ? `Delete ${selectedCount} jobs`
       : 'Delete job'}
@@ -649,6 +748,19 @@
       This will permanently delete
       <span class="text-xl font-bold text-error">{selectedCount}</span>
       selected jobs.
+    </p>
+    <Info variant="error">This is a destructive action that cannot be reversed.</Info>
+  {:else if deleteAction === 'all'}
+    <p class="mb-4 text-muted-foreground">
+      {#if isFiltered}
+        This will permanently delete
+        <span class="text-xl font-bold text-error">{jobStore.listTotal}</span>
+        jobs matching the current filters, including any not loaded yet.
+      {:else}
+        This will permanently delete all
+        <span class="text-xl font-bold text-error">{jobStore.jobCount}</span>
+        jobs.
+      {/if}
     </p>
     <Info variant="error">This is a destructive action that cannot be reversed.</Info>
   {:else}

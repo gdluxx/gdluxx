@@ -41,7 +41,10 @@ const JOBS_TABLE_SQL = `
     queuePayload TEXT DEFAULT NULL,
     retryOfJobId TEXT REFERENCES jobs(id) ON DELETE SET NULL,
     createdAt INTEGER NOT NULL,
-    updatedAt INTEGER NOT NULL
+    updatedAt INTEGER NOT NULL,
+    source TEXT CHECK (source IN ('web', 'api_key', 'schedule')),
+    sourceKeyId TEXT,
+    sourceKeyName TEXT
   )
 `;
 
@@ -60,7 +63,16 @@ const CANONICAL_COLUMNS = [
   'retryOfJobId',
   'createdAt',
   'updatedAt',
+  'source',
+  'sourceKeyId',
+  'sourceKeyName',
 ] as const;
+
+const SOURCE_COLUMN_DEFINITIONS: Record<string, string> = {
+  source: "source TEXT CHECK (source IN ('web', 'api_key', 'schedule'))",
+  sourceKeyId: 'sourceKeyId TEXT',
+  sourceKeyName: 'sourceKeyName TEXT',
+};
 
 const MISSING_COLUMN_FALLBACKS: Partial<Record<(typeof CANONICAL_COLUMNS)[number], string>> = {
   downloadCount: '0',
@@ -150,5 +162,18 @@ export function migrateJobsTable(db: BetterSqlite3.Database): void {
     // eslint-disable-next-line no-console
     console.log('Migrating jobs table for the job queue...');
     rebuildJobsTable(db, columns);
+  }
+
+  addMissingSourceColumns(db);
+}
+
+// Nullable columns with no data to carry, so ADD COLUMN suffices and the
+// rebuild is not needed.
+function addMissingSourceColumns(db: BetterSqlite3.Database): void {
+  const columns = db.pragma('table_info(jobs)') as TableColumn[];
+  for (const [name, definition] of Object.entries(SOURCE_COLUMN_DEFINITIONS)) {
+    if (!hasColumn(columns, name)) {
+      db.exec(`ALTER TABLE jobs ADD COLUMN ${definition}`);
+    }
   }
 }

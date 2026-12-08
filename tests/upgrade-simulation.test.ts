@@ -288,6 +288,7 @@ describe('upgrade simulation: a config.json left over from before the upgrade', 
 
     await expect(
       launchUrls({
+        source: { kind: 'web' },
         urls: ['https://sentinel.invalid/a'],
         args: [],
         excludedOptions: [],
@@ -300,6 +301,7 @@ describe('upgrade simulation: a config.json left over from before the upgrade', 
 
   test('regression: a benign persisted config still launches', async () => {
     const results = await launchUrls({
+      source: { kind: 'web' },
       urls: ['https://sentinel.invalid/a'],
       args: [],
       excludedOptions: [],
