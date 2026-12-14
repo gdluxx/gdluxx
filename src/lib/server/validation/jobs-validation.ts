@@ -11,12 +11,11 @@
 import { z } from 'zod';
 import type { JobFilters } from '$lib/types/jobs';
 import { MAX_SEARCH_LENGTH, parseSourceFilter } from '$lib/utils/jobFilters';
+import { MAX_SELECTED_JOBS } from '$lib/utils/jobSelection';
 
 const JOB_STATUSES = ['waiting', 'running', 'success', 'no_action', 'error'] as const;
 
 const MAX_SOURCE_TOKEN_LENGTH = 300;
-
-const MAX_DELETE_IDS = 500;
 
 const MAX_JOB_LIST_IDS = 100;
 
@@ -48,7 +47,12 @@ const statusListSchema = z
   )
   .pipe(z.array(z.enum(JOB_STATUSES)).optional());
 
-const epochMsSchema = z.coerce.number().int().min(0).optional();
+// Coercion would read '', whitespace, null and false as epoch 0.
+const epochMsSchema = z
+  .string()
+  .regex(/^\d{1,15}$/, 'Expected epoch milliseconds.')
+  .transform(Number)
+  .optional();
 
 const sourceFilterSchema = z
   .string()
@@ -67,7 +71,7 @@ const sourceFilterSchema = z
   });
 
 // Same string-valued shape whether it arrives as query params or a JSON body,
-// so the list and the bulk actions parse filters identically.
+// so the list, selection and "Retry failed" parse filters identically.
 const jobFilterFields = {
   status: statusListSchema,
   q: z
@@ -112,7 +116,7 @@ function toJobFilters(fields: JobFilterFields): JobFilters {
 
 export const JOB_FILTER_QUERY_KEYS = Object.keys(jobFilterFields);
 
-export const jobFiltersSchema = z.object(jobFilterFields).strict().transform(toJobFilters);
+export const jobFiltersSchema = z.strictObject(jobFilterFields).transform(toJobFilters);
 
 export const jobsQuerySchema = z
   .object({
@@ -134,18 +138,9 @@ export const jobsQuerySchema = z
 
 export type JobsQuery = z.infer<typeof jobsQuerySchema>;
 
-export const jobsDeleteSchema = z
-  .object({
-    ids: z.array(z.string().min(1)).min(1).max(MAX_DELETE_IDS).optional(),
-    all: z.literal(true).optional(),
-    filters: jobFiltersSchema.optional(),
-  })
-  .refine((value) => (value.ids !== undefined) !== (value.all !== undefined), {
-    message: 'Provide exactly one of "ids" or "all".',
-  })
-  .refine((value) => value.filters === undefined || value.all !== undefined, {
-    message: '"filters" only applies with "all".',
-  });
+export const jobsDeleteSchema = z.strictObject({
+  ids: z.array(z.string().min(1).max(64)).min(1).max(MAX_SELECTED_JOBS),
+});
 
 export type JobsDeletePayload = z.infer<typeof jobsDeleteSchema>;
 

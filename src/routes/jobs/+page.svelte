@@ -28,6 +28,9 @@
     initialTotal={data.total}
     initialFacets={data.facets}
     initialView={data.view}
+    initialFilters={data.filters}
+    initialSuccess={data.success}
+    initialError={data.error}
     filterOptions={data.filterOptions}
   />
 </PageLayout>

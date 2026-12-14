@@ -68,10 +68,8 @@ export const DELETE: RequestHandler = async ({ request, locals }): Promise<Respo
       return parseResult.errorResponse;
     }
 
-    const { ids, all, filters } = parseResult.data;
-    const deletedCount = all
-      ? await jobManager.deleteMatchingJobs(filters ?? {})
-      : await jobManager.deleteJobs(ids ?? []);
+    const deletedIds = await jobManager.deleteJobs(parseResult.data.ids);
+    const deletedCount = deletedIds.length;
 
     return createApiResponse({ deletedCount });
   } catch (error) {

@@ -21,6 +21,7 @@ import type {
   JobStatus,
   JobsSummary,
 } from '$lib/types/jobs';
+import type { SelectedJob } from '$lib/utils/jobSelection';
 
 const db = openDatabase();
 
@@ -80,6 +81,10 @@ export interface QueuedJobRow {
   url: string;
   queuePayload: string | null;
 }
+
+export type MatchingJobsResult =
+  | { overflow: false; jobs: SelectedJob[] }
+  | { overflow: true; total: number };
 
 export interface RetrySourceRow {
   id: string;
@@ -177,7 +182,7 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
-/** Every list, count, delete and retry query filters through this, so they cannot disagree. */
+/** Every list, count, selection and retry query filters through this, so they cannot disagree. */
 export function buildJobFilter(filters: JobFilters): {
   where: string;
   params: Array<string | number>;
@@ -185,10 +190,15 @@ export function buildJobFilter(filters: JobFilters): {
   const clauses: string[] = [];
   const params: Array<string | number> = [];
 
-  const statuses = normaliseStatuses(filters.statuses);
+  const statuses = filters.statuses ?? [];
   if (statuses.length > 0) {
-    clauses.push(`status IN (${statuses.map(() => '?').join(', ')})`);
-    params.push(...statuses);
+    // Dropping an invalid status could empty the list and remove the clause entirely.
+    if (hasInvalidStatus(statuses)) {
+      clauses.push('0');
+    } else {
+      clauses.push(`status IN (${statuses.map(() => '?').join(', ')})`);
+      params.push(...statuses);
+    }
   }
   if (filters.q) {
     clauses.push("url LIKE ? ESCAPE '\\'");
@@ -235,13 +245,11 @@ export function buildJobFilter(filters: JobFilters): {
   return { where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '', params };
 }
 
-function normaliseStatuses(statuses?: JobStatus[]): JobStatus[] {
-  if (!statuses || statuses.length === 0) {
-    return [];
-  }
-  return statuses.filter((status) => VALID_STATUSES.includes(status));
+function hasInvalidStatus(statuses: readonly string[]): boolean {
+  return statuses.some((status) => !VALID_STATUSES.includes(status as JobStatus));
 }
 
+/** Throws on a read failure: an empty page would look like an empty list. */
 export function readJobsPage(options: JobsPageOptions): JobListItem[] {
   try {
     const column = SORT_COLUMN_MAP[options.sort] ?? 'startTime';
@@ -261,10 +269,11 @@ export function readJobsPage(options: JobsPageOptions): JobListItem[] {
     return rows.map(mapListRow);
   } catch (error) {
     serverLogger.error('Error reading jobs page from database:', error);
-    return [];
+    throw new Error('Failed to read jobs.', { cause: error });
   }
 }
 
+/** Throws on a read failure. */
 export function countJobs(filters: JobFilters): number {
   try {
     const { where, params } = buildJobFilter(filters);
@@ -274,11 +283,11 @@ export function countJobs(filters: JobFilters): number {
     return row.count;
   } catch (error) {
     serverLogger.error('Error counting jobs in database:', error);
-    return 0;
+    throw new Error('Failed to count jobs.', { cause: error });
   }
 }
 
-/** Status chip counts: every filter applied except status and retryable themselves. */
+/** Status chip counts: every filter applied except status and retryable themselves. Throws on a read failure. */
 export function readJobListFacets(filters: JobFilters): JobListFacets {
   try {
     const base = { ...filters, statuses: undefined, retryable: undefined };
@@ -301,19 +310,51 @@ export function readJobListFacets(filters: JobFilters): JobListFacets {
     return { counts, retryableCount: count };
   } catch (error) {
     serverLogger.error('Error reading job list facets from database:', error);
-    return { counts: { ...EMPTY_FACETS.counts }, retryableCount: 0 };
+    throw new Error('Failed to read job list facets.', { cause: error });
   }
 }
 
-export function readMatchingJobIds(filters: JobFilters): string[] {
+/**
+ * Membership and status are fixed by this read. Above the cap only the total
+ * is returned, counted inside the same read transaction so both come from one
+ * snapshot. Throws on invalid statuses and on read failures.
+ */
+export function readMatchingJobs(filters: JobFilters, cap: number): MatchingJobsResult {
+  if (filters.statuses && hasInvalidStatus(filters.statuses)) {
+    throw new Error('Invalid job status filter.');
+  }
+  const { where, params } = buildJobFilter(filters);
   try {
-    const { where, params } = buildJobFilter(filters);
-    const rows = db.prepare(`SELECT id FROM jobs ${where}`).all(...params) as Array<{
-      id: string;
-    }>;
-    return rows.map((row) => row.id);
+    return db.transaction((): MatchingJobsResult => {
+      const rows = db
+        .prepare(
+          `SELECT id, url, status, startTime FROM jobs ${where}
+           ORDER BY startTime DESC, id DESC LIMIT ?`,
+        )
+        .all(...params, cap + 1) as Array<{
+        id: string;
+        url: string;
+        status: string;
+        startTime: number;
+      }>;
+      if (rows.length <= cap) {
+        return {
+          overflow: false,
+          jobs: rows.map((row) => ({
+            id: row.id,
+            url: row.url,
+            status: coerceStatus(row.status, row.id),
+            startTime: row.startTime,
+          })),
+        };
+      }
+      const { count } = db
+        .prepare(`SELECT COUNT(*) as count FROM jobs ${where}`)
+        .get(...params) as { count: number };
+      return { overflow: true, total: count };
+    })();
   } catch (error) {
-    serverLogger.error('Error reading matching job ids from database:', error);
+    serverLogger.error('Error reading matching jobs from database:', error);
     throw new Error('Failed to read matching jobs.', { cause: error });
   }
 }
@@ -682,49 +723,34 @@ export async function addJobOutput(jobId: string, output: JobOutput): Promise<vo
   }
 }
 
-export async function deleteJob(jobId: string): Promise<boolean> {
-  try {
-    // Foreign key constraints will automatically delete related job_outputs
-    const stmt = db.prepare('DELETE FROM jobs WHERE id = ?');
-    const result = stmt.run(jobId);
-    return result.changes > 0;
-  } catch (error) {
-    serverLogger.error('Error deleting job from database:', error);
-    throw new Error('Failed to delete job.', { cause: error });
-  }
-}
-
-export function deleteJobs(ids: string[]): number {
-  if (ids.length === 0) {
-    return 0;
+/**
+ * Deletes in one transaction and returns the IDs whose rows it removed. IDs
+ * with no row are left out, so the result never exceeds the distinct input.
+ * Throws, with every chunk rolled back, if any statement fails.
+ */
+export function deleteJobsByIds(ids: readonly string[]): string[] {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) {
+    return [];
   }
   try {
     // Foreign key constraints will automatically delete related job_outputs
-    const deleteMany = db.transaction((jobIds: string[]): number => {
-      let changes = 0;
+    const deleteMany = db.transaction((jobIds: string[]): string[] => {
+      const deleted: string[] = [];
       for (let i = 0; i < jobIds.length; i += DELETE_CHUNK_SIZE) {
         const chunk = jobIds.slice(i, i + DELETE_CHUNK_SIZE);
-        const stmt = db.prepare(
-          `DELETE FROM jobs WHERE id IN (${chunk.map(() => '?').join(', ')})`,
-        );
-        changes += stmt.run(...chunk).changes;
+        const rows = db
+          .prepare(`DELETE FROM jobs WHERE id IN (${chunk.map(() => '?').join(', ')}) RETURNING id`)
+          .all(...chunk) as Array<{ id: string }>;
+        for (const row of rows) {
+          deleted.push(row.id);
+        }
       }
-      return changes;
+      return deleted;
     });
-    return deleteMany(ids);
+    return deleteMany(unique);
   } catch (error) {
     serverLogger.error('Error deleting jobs from database:', error);
     throw new Error('Failed to delete jobs.', { cause: error });
-  }
-}
-
-export function deleteAllJobs(): number {
-  try {
-    // Foreign key constraints will automatically delete related job_outputs
-    const deleteAll = db.transaction((): number => db.prepare('DELETE FROM jobs').run().changes);
-    return deleteAll();
-  } catch (error) {
-    serverLogger.error('Error deleting all jobs from database:', error);
-    throw new Error('Failed to delete all jobs.', { cause: error });
   }
 }

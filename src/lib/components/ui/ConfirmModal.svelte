@@ -39,6 +39,8 @@
     confirmText?: string;
     cancelVariant?: ButtonVariant;
     confirmVariant?: ButtonVariant;
+    confirmDisabled?: boolean;
+    confirmLoading?: boolean;
     size?: ModalSize;
     showCloseButton?: boolean;
     preventEscapeClose?: boolean;
@@ -57,6 +59,8 @@
     confirmText = 'Confirm',
     cancelVariant = 'default',
     confirmVariant = 'primary',
+    confirmDisabled = false,
+    confirmLoading = false,
     size = 'md',
     // showCloseButton/preventBackdropClose are kept for API stability. The
     // native <dialog> Modal always renders its close button and treats a
@@ -127,6 +131,8 @@
         variant={confirmVariant}
         onclick={onConfirm}
         type="button"
+        disabled={confirmDisabled || confirmLoading}
+        loading={confirmLoading}
       >
         {confirmText}
       </Button>

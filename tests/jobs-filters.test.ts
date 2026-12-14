@@ -9,7 +9,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { JobFilters } from '$lib/types/jobs';
+import type { JobFilters, JobStatus } from '$lib/types/jobs';
+import { MAX_SELECTED_JOBS } from '$lib/utils/jobSelection';
 
 const { db } = await vi.hoisted(async () => {
   const { default: Database } = await import('better-sqlite3');
@@ -29,10 +30,10 @@ vi.mock('$lib/server/logger', () => ({
 }));
 
 const { jobManager } = await import('$lib/server/jobs/jobManager');
-const { countJobs, readJobsPage, readJobListFacets, readApiKeyFilterOptions } =
+const { countJobs, readJobsPage, readJobListFacets, readApiKeyFilterOptions, readMatchingJobs } =
   await import('$lib/server/jobs/jobsManager');
 const { readScheduleFilterOptions } = await import('$lib/server/schedules/scheduleRunManager');
-const { jobsDeleteSchema, jobsQuerySchema } =
+const { jobFiltersSchema, jobsDeleteSchema, jobsQuerySchema } =
   await import('$lib/server/validation/jobs-validation');
 
 interface JobSeed {
@@ -93,15 +94,21 @@ function linkRun(runId: string, scheduleId: string | null, scheduleName: string,
   );
 }
 
+function insertMany(count: number): void {
+  const insert = db.prepare(
+    `INSERT INTO jobs (id, url, status, startTime, createdAt, updatedAt)
+     VALUES (?, ?, 'success', ?, ?, ?)`,
+  );
+  db.transaction(() => {
+    for (let i = 0; i < count; i += 1) {
+      insert.run(`bulk-${i}`, `https://bulk.test/${i}`, i, i, i);
+    }
+  })();
+}
+
 function ids(filters: JobFilters): string[] {
   return readJobsPage({ limit: 100, offset: 0, filters, sort: 'time', dir: 'asc' }).map(
     (job) => job.id,
-  );
-}
-
-function remainingIds(): string[] {
-  return (db.prepare('SELECT id FROM jobs ORDER BY id').all() as Array<{ id: string }>).map(
-    (row) => row.id,
   );
 }
 
@@ -235,46 +242,79 @@ describe('combined filters, totals and facets', () => {
   });
 });
 
-describe('filtered delete', () => {
-  test('deletes every match, including rows past the first page, and nothing else', async () => {
+describe('invalid statuses passed to the SQL filter builder', () => {
+  beforeEach(() => {
+    insertJob({ id: 'e', status: 'error' });
+    insertJob({ id: 's', status: 'success' });
+  });
+
+  test('an invalid-only status list matches nothing', () => {
+    expect(ids({ statuses: ['bogus' as JobStatus] })).toEqual([]);
+    expect(countJobs({ statuses: ['bogus' as JobStatus] })).toBe(0);
+  });
+
+  test('a mixed status list matches nothing', () => {
+    expect(ids({ statuses: ['error', 'bogus' as JobStatus] })).toEqual([]);
+  });
+
+  test('selection rejects invalid statuses even when called directly', () => {
+    expect(() => readMatchingJobs({ statuses: ['error', 'bogus' as JobStatus] }, 10)).toThrow(
+      'Invalid job status filter.',
+    );
+  });
+});
+
+describe('selecting matching jobs', () => {
+  test('returns every match across pages with its captured status', () => {
     for (let i = 0; i < 120; i += 1) {
-      insertJob({ id: `m${String(i).padStart(3, '0')}`, url: `https://pixiv.test/${i}` });
+      insertJob({
+        id: `m${String(i).padStart(3, '0')}`,
+        url: `https://pixiv.test/${i}`,
+        status: i % 2 ? 'error' : 'waiting',
+      });
     }
     insertJob({ id: 'keep', url: 'https://other.test/1' });
 
-    const deleted = await jobManager.deleteMatchingJobs({ q: 'pixiv' });
+    const result = readMatchingJobs({ q: 'pixiv' }, MAX_SELECTED_JOBS);
 
-    expect(deleted).toBe(120);
-    expect(remainingIds()).toEqual(['keep']);
+    expect(result.overflow).toBe(false);
+    const jobs = result.overflow ? [] : result.jobs;
+    expect(jobs).toHaveLength(120);
+    expect(jobs.map((job) => job.id)).not.toContain('keep');
+    expect(jobs.find((job) => job.id === 'm001')).toEqual({
+      id: 'm001',
+      url: 'https://pixiv.test/1',
+      status: 'error',
+      startTime: expect.any(Number),
+    });
+    expect(jobs.find((job) => job.id === 'm002')?.status).toBe('waiting');
   });
 
-  test('stops a waiting match through the in-memory path', async () => {
-    const jobId = await jobManager.createQueuedJob(
-      'https://pixiv.test/queued',
-      {
-        version: 1,
-        policy: 'restricted',
-        kind: 'single',
-        url: 'https://pixiv.test/queued',
-        cliArgs: [],
-      },
-      { kind: 'web' },
-    );
-    insertJob({ id: 'keep', url: 'https://other.test/1' });
-
-    await jobManager.deleteMatchingJobs({ source: { kind: 'web' } });
-
-    expect(await jobManager.getJob(jobId)).toBeUndefined();
-    expect(remainingIds()).toEqual(['keep']);
-  });
-
-  test('no filters deletes everything', async () => {
+  test('no filters selects from every job', () => {
     insertJob({ id: 'a' });
     insertJob({ id: 'b' });
 
-    await jobManager.deleteMatchingJobs({});
+    const result = readMatchingJobs({}, MAX_SELECTED_JOBS);
 
-    expect(remainingIds()).toEqual([]);
+    expect(result.overflow ? [] : result.jobs.map((job) => job.id).sort()).toEqual(['a', 'b']);
+  });
+
+  test('exactly the cap is returned in full', () => {
+    insertMany(MAX_SELECTED_JOBS);
+
+    const result = readMatchingJobs({}, MAX_SELECTED_JOBS);
+
+    expect(result.overflow).toBe(false);
+    expect(result.overflow ? 0 : result.jobs.length).toBe(MAX_SELECTED_JOBS);
+  });
+
+  test('above the cap returns only the total', () => {
+    insertMany(MAX_SELECTED_JOBS + 1);
+
+    expect(readMatchingJobs({}, MAX_SELECTED_JOBS)).toEqual({
+      overflow: true,
+      total: MAX_SELECTED_JOBS + 1,
+    });
   });
 });
 
@@ -307,15 +347,48 @@ describe('request schemas', () => {
     { source: 'bogus' },
     { source: 'key:' },
     { from: '-1' },
+    { from: '' },
+    { to: '   ' },
+    { from: '1.5' },
+    { from: '1e3' },
+    { from: '1'.repeat(16) },
     { status: 'nope' },
     { q: 'x'.repeat(201) },
   ])('rejects %o', (input) => {
     expect(jobsQuerySchema.safeParse(input).success).toBe(false);
   });
 
-  test('delete accepts filters only together with all', () => {
-    expect(jobsDeleteSchema.safeParse({ all: true, filters: { q: 'x' } }).success).toBe(true);
-    expect(jobsDeleteSchema.safeParse({ ids: ['a'], filters: { q: 'x' } }).success).toBe(false);
-    expect(jobsDeleteSchema.safeParse({ all: true, filters: { nope: '1' } }).success).toBe(false);
+  test.each([{ from: null }, { from: false }, { from: 0 }])(
+    'filter bodies reject non-string epoch %o',
+    (input) => {
+      expect(jobFiltersSchema.safeParse(input).success).toBe(false);
+    },
+  );
+
+  test('filter bodies accept a digit string epoch', () => {
+    expect(jobFiltersSchema.parse({ from: '0', to: '1700000000000' })).toEqual({
+      from: 0,
+      to: 1700000000000,
+    });
+  });
+
+  test.each([
+    { all: true },
+    { all: true, filters: { q: 'x' } },
+    { ids: ['a'], filters: { q: 'x' } },
+    { ids: ['a'], extra: 1 },
+    {},
+    { ids: [] },
+    { ids: [''] },
+    { ids: ['x'.repeat(65)] },
+    { ids: Array.from({ length: MAX_SELECTED_JOBS + 1 }, (_, i) => `id-${i}`) },
+  ])('delete rejects %#', (input) => {
+    expect(jobsDeleteSchema.safeParse(input).success).toBe(false);
+  });
+
+  test('delete accepts explicit IDs up to the cap', () => {
+    expect(jobsDeleteSchema.safeParse({ ids: ['a', 'b'] }).success).toBe(true);
+    const ids = Array.from({ length: MAX_SELECTED_JOBS }, () => crypto.randomUUID());
+    expect(jobsDeleteSchema.safeParse({ ids }).success).toBe(true);
   });
 });

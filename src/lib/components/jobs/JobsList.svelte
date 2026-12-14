@@ -10,15 +10,20 @@
 
 <script lang="ts">
   import { fade } from 'svelte/transition';
-  import { untrack } from 'svelte';
-  import { SvelteSet } from 'svelte/reactivity';
+  import { onDestroy, untrack } from 'svelte';
   import { resolve } from '$app/paths';
-  import { replaceState } from '$app/navigation';
+  import { afterNavigate, beforeNavigate, replaceState } from '$app/navigation';
   import { page } from '$app/state';
-  import { jobStore, type ListParams } from '$lib/stores/jobs.svelte';
-  import { Button, Chip, Info, ConfirmModal, Toggle, Tooltip } from '$lib/components/ui';
+  import { jobStore, type DeleteJobsResult, type ListParams } from '$lib/stores/jobs.svelte';
+  import { Button, Chip, ConfirmModal, Toggle, Tooltip } from '$lib/components/ui';
   import { Icon } from '$lib/components/index';
-  import type { JobFilterOptions, JobListFacets, JobListItem, JobStatus } from '$lib/types/jobs';
+  import type {
+    JobFilterOptions,
+    JobFilters,
+    JobListFacets,
+    JobListItem,
+    JobStatus,
+  } from '$lib/types/jobs';
   import { getStatusColor, getStatusText } from '$lib/utils/jobStatus';
   import {
     DEFAULT_JOB_LIST_VIEW,
@@ -28,8 +33,21 @@
     viewToSearchParams,
     type JobListView,
   } from '$lib/utils/jobFilters';
+  import {
+    MAX_SELECTED_JOBS,
+    addToSelection,
+    allLoadedSelected,
+    countAbsent,
+    removeFromSelection,
+    toSelectedJob,
+    toggleLoadedRows,
+    toggleSelected,
+    type JobSelectionMap,
+    type SelectedJob,
+  } from '$lib/utils/jobSelection';
   import { toastStore } from '$lib/stores/toast';
   import JobsFilterBar from './JobsFilterBar.svelte';
+  import JobsDeleteReview from './JobsDeleteReview.svelte';
 
   const tooltip = $state({
     visible: false,
@@ -43,6 +61,10 @@
     initialTotal?: number;
     initialFacets?: JobListFacets | null;
     initialView?: JobListView;
+    /** The filters the server resolved for initialJobs. */
+    initialFilters?: JobFilters;
+    initialSuccess?: boolean;
+    initialError?: string;
     filterOptions?: JobFilterOptions;
   }
 
@@ -51,15 +73,33 @@
     initialTotal = 0,
     initialFacets = null,
     initialView = DEFAULT_JOB_LIST_VIEW,
+    initialFilters,
+    initialSuccess = true,
+    initialError,
     filterOptions = { schedules: [], apiKeys: [] },
   }: Props = $props();
 
-  let showDeleteConfirm = $state(false);
+  /** The frozen target of an open delete dialog. Replaced, never mutated. */
+  interface Confirmation {
+    key: symbol;
+    kind: 'bulk' | 'single';
+    records: readonly SelectedJob[];
+    viewVersion: number;
+    submitting: boolean;
+    error: string | null;
+  }
+
+  let confirmation = $state.raw<Confirmation | null>(null);
   let retryingFailedJobs = $state(false);
-  let deleteAction = $state<'single' | 'all' | 'selected'>('all');
-  let jobToDelete = $state<string | null>(null);
   let view = $derived<JobListView>(initialView);
-  const selectedJobs = new SvelteSet<string>();
+  let selection = $state.raw<JobSelectionMap>(new Map());
+  let selectingMatching = $state(false);
+  let searchPending = $state(false);
+  let filterBar = $state<ReturnType<typeof JobsFilterBar>>();
+  // Identity of the outstanding "Select all matching" request; anything that
+  // invalidates it sets this to null and the response is dropped.
+  let selectionRequest: symbol | null = null;
+  let destroyed = false;
 
   // Filtering and sorting happen server-side; this is simply the currently
   // loaded page of rows for the active filter/sort.
@@ -74,8 +114,16 @@
   const statusCounts = $derived(facets?.counts ?? jobStore.summary.counts);
   const retryableCount = $derived(facets?.retryableCount ?? jobStore.summary.retryableFailedCount);
 
-  function toListParams(next: JobListView): ListParams {
-    return { filters: viewToFilters(next), sort: next.sort, dir: next.dir };
+  const listReady = $derived(jobStore.listReady);
+  const canAct = $derived(listReady && !searchPending);
+  const selectedCount = $derived(selection.size);
+  const hasSelection = $derived(selectedCount > 0);
+  const absentCount = $derived(countAbsent(selection, jobs));
+  const loadedSelected = $derived(allLoadedSelected(selection, jobs));
+  const atCap = $derived(selectedCount >= MAX_SELECTED_JOBS);
+
+  function toListParams(next: JobListView, filters = viewToFilters(next)): ListParams {
+    return { filters, sort: next.sort, dir: next.dir };
   }
 
   function syncUrl() {
@@ -85,9 +133,19 @@
     replaceState(`${page.url.pathname}${query ? `?${query}` : ''}`, page.state);
   }
 
+  /** Drops pending selection responses and closes an unsubmitted delete dialog. */
+  function invalidateActions() {
+    selectionRequest = null;
+    selectingMatching = false;
+    if (confirmation && !confirmation.submitting) {
+      confirmation = null;
+    }
+  }
+
   function applyView(patch: Partial<JobListView>) {
+    invalidateActions();
+    selection = new Map();
     view = { ...view, ...patch };
-    selectedJobs.clear();
     syncUrl();
     jobStore.setListParams(toListParams(view));
   }
@@ -110,10 +168,6 @@
       return null;
     }
   }
-
-  const selectedCount = $derived(selectedJobs.size);
-  const hasSelection = $derived(selectedCount > 0);
-  const allSelected = $derived(selectedCount === jobs.length && jobs.length > 0);
 
   const jobsHeaderLabel = $derived.by(() => {
     const total = jobStore.jobCount;
@@ -167,20 +221,17 @@
     }
   }
 
+  function plural(count: number, noun: string): string {
+    return `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`;
+  }
+
   function handleJobClick(job: JobListItem) {
     jobStore.showJob(job.id);
   }
 
-  function deleteAllJobs(event: MouseEvent) {
-    event.stopPropagation();
-    deleteAction = 'all';
-    jobToDelete = null;
-    showDeleteConfirm = true;
-  }
-
   async function retryAllFailedJobs(event: MouseEvent) {
     event.stopPropagation();
-    if (retryingFailedJobs) {
+    if (retryingFailedJobs || !canAct) {
       return;
     }
     retryingFailedJobs = true;
@@ -199,13 +250,6 @@
     }
   }
 
-  function deleteSelectedJobs(event: MouseEvent) {
-    event.stopPropagation();
-    deleteAction = 'selected';
-    jobToDelete = null;
-    showDeleteConfirm = true;
-  }
-
   function toggleSort() {
     applyView({ dir: sortNewestFirst ? 'asc' : 'desc' });
   }
@@ -214,47 +258,220 @@
     applyView({ sort });
   }
 
-  function toggleJobSelection(jobId: string) {
-    if (selectedJobs.has(jobId)) {
-      selectedJobs.delete(jobId);
+  function warnCap() {
+    toastStore.warning(
+      'Selection limit reached',
+      `At most ${MAX_SELECTED_JOBS.toLocaleString()} jobs can be selected at once.`,
+    );
+  }
+
+  function toggleJobSelection(job: JobListItem) {
+    if (!selection.has(job.id) && !canAct) {
+      return;
+    }
+    const result = toggleSelected(selection, toSelectedJob(job));
+    if (result.ok) {
+      selection = result.selection;
     } else {
-      selectedJobs.add(jobId);
+      warnCap();
     }
   }
 
-  function toggleSelectAll() {
-    selectedJobs.clear();
-    if (!allSelected) {
-      for (const job of jobs) {
-        selectedJobs.add(job.id);
+  function toggleLoaded(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    if (canAct) {
+      const result = toggleLoadedRows(selection, jobs.map(toSelectedJob));
+      if (result.ok) {
+        selection = result.selection;
+      } else {
+        warnCap();
       }
     }
+    input.checked = allLoadedSelected(selection, jobs);
   }
 
-  function deleteJob(event: MouseEvent, jobId: string) {
-    event.stopPropagation();
-    deleteAction = 'single';
-    jobToDelete = jobId;
-    showDeleteConfirm = true;
+  function clearSelection() {
+    selectionRequest = null;
+    selectingMatching = false;
+    selection = new Map();
   }
 
-  function confirmDelete() {
-    if (deleteAction === 'single' && jobToDelete) {
-      jobStore.deleteJob(jobToDelete);
-    } else if (deleteAction === 'all') {
-      jobStore.deleteAllJobs();
-    } else if (deleteAction === 'selected') {
-      jobStore.deleteJobsBulk(Array.from(selectedJobs));
-      selectedJobs.clear();
+  async function selectAllMatching() {
+    if (!canAct || selectionRequest) {
+      return;
     }
-    showDeleteConfirm = false;
-    jobToDelete = null;
+    const request = Symbol('select-matching');
+    selectionRequest = request;
+    selectingMatching = true;
+
+    const result = await jobStore.fetchMatchingJobs();
+    if (destroyed || selectionRequest !== request) {
+      return;
+    }
+    selectionRequest = null;
+    selectingMatching = false;
+
+    if (!result.ok) {
+      if (result.stale) {
+        toastStore.info(
+          'Selection canceled',
+          'The list changed while jobs were being selected. Try again.',
+        );
+      } else {
+        toastStore.error('Could not select jobs', result.error);
+      }
+      return;
+    }
+    if (result.jobs.length === 0) {
+      toastStore.info('Nothing selected', 'No jobs match the current filters.');
+      return;
+    }
+    const added = addToSelection(selection, result.jobs);
+    if (!added.ok) {
+      warnCap();
+      return;
+    }
+    selection = added.selection;
+  }
+
+  function openConfirmation(kind: Confirmation['kind'], records: readonly SelectedJob[]) {
+    if (!canAct || records.length === 0) {
+      return;
+    }
+    confirmation = {
+      key: Symbol('confirmation'),
+      kind,
+      records: Object.freeze([...records]),
+      viewVersion: jobStore.listViewVersion,
+      submitting: false,
+      error: null,
+    };
+  }
+
+  function deleteSelectedJobs(event: MouseEvent) {
+    event.stopPropagation();
+    openConfirmation('bulk', [...selection.values()]);
+  }
+
+  function deleteJob(event: MouseEvent, job: JobListItem) {
+    event.stopPropagation();
+    openConfirmation('single', [toSelectedJob(job)]);
+  }
+
+  function isOpen(key: symbol): boolean {
+    return confirmation?.key === key;
+  }
+
+  function reportBulkResult(submitted: number, deleted: number) {
+    const missing = submitted - deleted;
+    toastStore.success(
+      `Deleted ${plural(deleted, 'job')}`,
+      missing > 0
+        ? `${plural(missing, 'job')} ${missing === 1 ? 'was' : 'were'} already deleted.`
+        : undefined,
+    );
+  }
+
+  async function submitDelete(
+    kind: Confirmation['kind'],
+    ids: string[],
+  ): Promise<DeleteJobsResult> {
+    if (kind === 'bulk') {
+      return jobStore.deleteJobs(ids);
+    }
+    const result = await jobStore.deleteJob(ids[0]);
+    return result.success ? { success: true, deletedCount: 1 } : result;
+  }
+
+  async function confirmDelete() {
+    const current = confirmation;
+    if (!current || current.submitting || destroyed) {
+      return;
+    }
+    if (current.viewVersion !== jobStore.listViewVersion) {
+      confirmation = null;
+      return;
+    }
+    const ids = current.records.map((record) => record.id);
+    confirmation = { ...current, submitting: true, error: null };
+    const key = current.key;
+
+    const result = await submitDelete(current.kind, ids);
+
+    if (!result.success) {
+      if (isOpen(key) && confirmation) {
+        confirmation = { ...confirmation, submitting: false, error: result.error };
+      } else {
+        toastStore.error('Delete failed', result.error);
+      }
+      return;
+    }
+
+    selection = removeFromSelection(selection, ids);
+    if (isOpen(key)) {
+      confirmation = null;
+    }
+    if (current.kind === 'single') {
+      toastStore.success('Job deleted');
+    } else {
+      reportBulkResult(ids.length, result.deletedCount);
+    }
   }
 
   function cancelDelete() {
-    showDeleteConfirm = false;
-    jobToDelete = null;
+    if (confirmation && !confirmation.submitting) {
+      confirmation = null;
+    }
   }
+
+  const stopRemovalListener = jobStore.onJobsRemoved((ids) => {
+    const removed = new Set(ids);
+    selection = removeFromSelection(selection, ids);
+    // A pending response could add a removed job back.
+    if (selectionRequest) {
+      selectionRequest = null;
+      selectingMatching = false;
+      toastStore.info('Selection canceled', 'Jobs were deleted while selecting. Try again.');
+    }
+    if (
+      confirmation &&
+      !confirmation.submitting &&
+      confirmation.records.some((record) => removed.has(record.id))
+    ) {
+      confirmation = null;
+      toastStore.info(
+        'Delete canceled',
+        'A job in this confirmation was deleted elsewhere. Review the selection and try again.',
+      );
+    }
+  });
+
+  onDestroy(() => {
+    destroyed = true;
+    stopRemovalListener();
+    invalidateActions();
+  });
+
+  beforeNavigate((navigation) => {
+    if (navigation.willUnload) {
+      return;
+    }
+    filterBar?.cancelPendingSearch();
+    invalidateActions();
+    jobStore.invalidateView();
+    navigation.complete.catch(() => {
+      if (!destroyed) {
+        jobStore.recoverView();
+      }
+    });
+  });
+
+  // A navigation that did not re-run load (same URL) never seeds.
+  afterNavigate(() => {
+    if (jobStore.listNavigating) {
+      jobStore.recoverView();
+    }
+  });
 
   // Re-seeds on mount and on any real navigation to /jobs (load re-runs);
   // replaceState from applyView does not re-run load, so it never lands here.
@@ -264,12 +481,29 @@
       total: initialTotal,
       facets: initialFacets,
       view: initialView,
+      filters: initialFilters,
+      success: initialSuccess,
+      error: initialError,
     };
     untrack(() => {
-      selectedJobs.clear();
-      jobStore.initializeWithJobs(seed.jobs, seed.total, toListParams(seed.view), seed.facets);
-      // The server resolved custom dates in its own timezone. Refetch in ours.
-      if (hasCustomDateRange(seed.view)) {
+      filterBar?.cancelPendingSearch();
+      invalidateActions();
+      selection = new Map();
+      // The server resolved custom dates in its own timezone, so those rows
+      // cannot back a selection. Refetch in ours before becoming ready.
+      const custom = hasCustomDateRange(seed.view);
+      const filters = custom || !seed.filters ? viewToFilters(seed.view) : seed.filters;
+      jobStore.initializeWithJobs(
+        seed.jobs,
+        seed.total,
+        toListParams(seed.view, filters),
+        seed.facets,
+        {
+          ready: seed.success && !custom,
+          error: seed.success || custom ? null : (seed.error ?? 'Failed to load jobs.'),
+        },
+      );
+      if (custom) {
         void jobStore.loadListPage(true);
       }
     });
@@ -284,19 +518,30 @@
         {jobsHeaderLabel}
         {#if hasSelection}
           <span class="text-sm text-muted-foreground">
-            ({selectedCount} selected)
+            ({selectedCount.toLocaleString()} selected{absentCount > 0
+              ? `, ${absentCount.toLocaleString()} not in the loaded rows`
+              : ''})
           </span>
         {/if}
       </h2>
+      {#if jobStore.listLoading}
+        <span
+          class="text-sm text-muted-foreground"
+          aria-live="polite">Loading…</span
+        >
+      {/if}
     </div>
 
     <JobsFilterBar
+      bind:this={filterBar}
+      bind:searchPending
       {view}
       {filterOptions}
       {retryableCount}
       {isFiltered}
       onChange={applyView}
       onClear={clearFilters}
+      onSearchStart={invalidateActions}
     />
 
     <!-- Statistics -->
@@ -426,23 +671,49 @@
     <div class="data-list-controls">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div class="flex flex-wrap items-center gap-2">
+          <label
+            class="flex items-center gap-1.5 text-sm whitespace-nowrap text-foreground {canAct &&
+            jobs.length > 0
+              ? 'cursor-pointer'
+              : 'cursor-not-allowed opacity-60'}"
+          >
+            <input
+              type="checkbox"
+              class="h-4 w-4 accent-primary"
+              checked={loadedSelected}
+              disabled={!canAct || jobs.length === 0}
+              onchange={toggleLoaded}
+            />
+            Loaded rows
+          </label>
+
           <Button
             variant="outline-primary"
             size="sm"
-            onclick={toggleSelectAll}
+            onclick={selectAllMatching}
+            disabled={!canAct || selectingMatching || jobStore.listTotal === 0}
+            loading={selectingMatching}
           >
-            {allSelected ? 'Deselect All' : 'Select All'}
+            {isFiltered ? 'Select all matching jobs' : 'Select all jobs'}
           </Button>
 
           {#if hasSelection}
+            <Button
+              variant="outline-primary"
+              size="sm"
+              onclick={clearSelection}
+            >
+              Clear selection
+            </Button>
             <Button
               name="Delete Selected Jobs"
               onclick={deleteSelectedJobs}
               aria-label="Delete Selected Jobs"
               variant="outline-danger"
               size="sm"
+              disabled={!canAct}
             >
-              Delete Selected
+              Delete {plural(selectedCount, 'selected job')}
             </Button>
           {/if}
         </div>
@@ -504,7 +775,7 @@
               aria-label={isFiltered ? 'Retry Matching Failed Jobs' : 'Retry All Failed Jobs'}
               variant="outline-primary"
               size="sm"
-              disabled={retryingFailedJobs}
+              disabled={retryingFailedJobs || !canAct}
             >
               {#if retryingFailedJobs}
                 Retrying...
@@ -515,23 +786,39 @@
               {/if}
             </Button>
           {/if}
-          <Button
-            name="Delete All Jobs"
-            onclick={deleteAllJobs}
-            aria-label={isFiltered ? 'Delete Matching Jobs' : 'Delete All Jobs'}
-            variant="outline-danger"
-            size="sm"
-            disabled={isFiltered && jobStore.listTotal === 0}
-          >
-            {isFiltered ? `Delete ${jobStore.listTotal} Matching` : 'Delete All'}
-          </Button>
         </div>
       </div>
     </div>
   </div>
 
+  {#if jobStore.listError}
+    <div
+      class="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-surface border border-error bg-error/10 px-4 py-3 text-sm text-foreground"
+      role="alert"
+    >
+      <span>
+        {jobStore.listError}
+        {#if jobs.length > 0}
+          The rows below may be out of date and cannot be selected.
+        {/if}
+      </span>
+      <Button
+        variant="outline-primary"
+        size="sm"
+        onclick={() => jobStore.loadListPage(true)}
+        loading={jobStore.listLoading}
+      >
+        Retry
+      </Button>
+    </div>
+  {/if}
+
   <!-- Job list -->
-  <div class="mt-2 overflow-y-auto">
+  <div
+    class="mt-2 overflow-y-auto transition-opacity"
+    class:opacity-60={!listReady}
+    aria-busy={!listReady}
+  >
     {#if jobs.length === 0}
       <div class="p-8 text-center text-foreground">
         {isFiltered ? 'No jobs match these filters' : 'No jobs to display'}
@@ -541,10 +828,12 @@
         <div class="data-list-item mt-2 flex items-center justify-between">
           <div class="flex min-w-0 flex-1 items-center gap-3">
             <Toggle
-              checked={selectedJobs.has(job.id)}
-              onchange={() => toggleJobSelection(job.id)}
+              checked={selection.has(job.id)}
+              disabled={!selection.has(job.id) && (!canAct || atCap)}
+              onchange={() => toggleJobSelection(job)}
               variant="primary"
               size="default"
+              ariaLabel={`Select job ${job.url}`}
             />
             <button
               onclick={() => handleJobClick(job)}
@@ -675,10 +964,11 @@
             </div>
           {/if}
           <button
-            onclick={(e) => deleteJob(e, job.id)}
-            class="ml-4 cursor-pointer rounded-control p-1 text-error transition-colors hover:bg-error/50 hover:text-foreground"
+            onclick={(e) => deleteJob(e, job)}
+            class="ml-4 cursor-pointer rounded-control p-1 text-error transition-colors hover:bg-error/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
             title="Delete job"
             aria-label={`Delete job ${job.url}`}
+            disabled={!canAct}
           >
             <Icon
               iconName="delete"
@@ -702,9 +992,16 @@
           size="sm"
           onclick={() => jobStore.loadMore()}
           loading={jobStore.listLoadingMore}
+          disabled={!listReady}
         >
           Load more
         </Button>
+      {/if}
+      {#if jobStore.loadMoreError}
+        <span
+          class="text-xs text-error"
+          role="alert">{jobStore.loadMoreError}</span
+        >
       {/if}
     </div>
   {/if}
@@ -723,48 +1020,26 @@
 {/if}
 
 <ConfirmModal
-  show={showDeleteConfirm}
-  title={deleteAction === 'all'
-    ? isFiltered
-      ? 'Delete matching jobs?'
-      : 'Delete all jobs?'
-    : deleteAction === 'selected'
-      ? 'Delete selected jobs?'
-      : 'Delete job?'}
-  confirmText={deleteAction === 'all'
-    ? isFiltered
-      ? `Delete ${jobStore.listTotal} jobs`
-      : 'Delete all jobs'
-    : deleteAction === 'selected'
-      ? `Delete ${selectedCount} jobs`
-      : 'Delete job'}
+  show={confirmation !== null}
+  title={confirmation?.kind === 'single'
+    ? 'Delete job?'
+    : `Delete ${plural(confirmation?.records.length ?? 0, 'selected job')}?`}
+  confirmText={confirmation?.kind === 'single'
+    ? 'Delete job'
+    : `Delete ${plural(confirmation?.records.length ?? 0, 'job')}`}
   cancelText="Cancel"
   confirmVariant="outline-danger"
+  confirmLoading={confirmation?.submitting ?? false}
+  size="lg"
   onConfirm={confirmDelete}
   onCancel={cancelDelete}
 >
-  {#if deleteAction === 'selected'}
-    <p class="mb-4 text-muted-foreground">
-      This will permanently delete
-      <span class="text-xl font-bold text-error">{selectedCount}</span>
-      selected jobs.
-    </p>
-    <Info variant="error">This is a destructive action that cannot be reversed.</Info>
-  {:else if deleteAction === 'all'}
-    <p class="mb-4 text-muted-foreground">
-      {#if isFiltered}
-        This will permanently delete
-        <span class="text-xl font-bold text-error">{jobStore.listTotal}</span>
-        jobs matching the current filters, including any not loaded yet.
-      {:else}
-        This will permanently delete all
-        <span class="text-xl font-bold text-error">{jobStore.jobCount}</span>
-        jobs.
-      {/if}
-    </p>
-    <Info variant="error">This is a destructive action that cannot be reversed.</Info>
-  {:else}
-    <p class="mb-4 text-muted-foreground">This will permanently delete the job.</p>
-    <Info variant="error">This action cannot be reversed.</Info>
+  {#if confirmation}
+    {#key confirmation.key}
+      <JobsDeleteReview
+        records={confirmation.records}
+        error={confirmation.error}
+      />
+    {/key}
   {/if}
 </ConfirmModal>

@@ -126,7 +126,10 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await jobManager.deleteAllJobs();
+  const fixtureIds = (db.prepare('SELECT id FROM jobs').all() as Array<{ id: string }>).map(
+    (fixture) => fixture.id,
+  );
+  await jobManager.deleteJobs(fixtureIds);
 });
 
 describe('retrying a failed job', () => {

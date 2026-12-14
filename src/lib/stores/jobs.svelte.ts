@@ -19,6 +19,22 @@ import {
   type JobsSummary,
 } from '$lib/types/jobs';
 import { filtersToApiParams, hasActiveFilter } from '$lib/utils/jobFilters';
+import type { SelectedJob } from '$lib/utils/jobSelection';
+import {
+  beginLoadMore,
+  beginReset,
+  beginViewChange,
+  createListGate,
+  finishReset,
+  isCurrent,
+  isReadyAndCurrent,
+  liveChangeAffectsMembership,
+  readyToken,
+  seedGate,
+  type ListGate,
+  type ListToken,
+  type LiveRowChange,
+} from '$lib/utils/jobsListGate';
 import type { OptionWithSource } from '$lib/types/command-form';
 import { clientLogger as logger } from '$lib/client/logger';
 
@@ -56,6 +72,24 @@ export interface BatchJobStartResult {
 }
 
 export type RetryJobResult = { success: true; jobId: string } | { success: false; error: string };
+
+export type DeleteJobsResult =
+  | { success: true; deletedCount: number }
+  | { success: false; error: string };
+
+export type DeleteJobResult = { success: true } | { success: false; error: string };
+
+export type FetchMatchingJobsResult =
+  | { ok: true; jobs: SelectedJob[] }
+  | { ok: false; stale: true }
+  | { ok: false; stale: false; error: string };
+
+export interface SeedState {
+  ready: boolean;
+  error: string | null;
+}
+
+type JobsRemovedListener = (ids: readonly string[]) => void;
 
 export type RetryAllFailedJobsResult =
   | { success: true; total: number; accepted: number; failed: number }
@@ -99,8 +133,15 @@ let listLoading = $state(false);
 let listLoadingMore = $state(false);
 let listParams = $state<ListParams>(DEFAULT_LIST_PARAMS);
 let listFacets = $state<JobListFacets | null>(null);
-// Newest reset wins; responses from superseded requests are dropped.
-let listRequestId = 0;
+const listGate = $state<ListGate>(createListGate());
+let listError = $state<string | null>(null);
+let loadMoreError = $state<string | null>(null);
+// Set from navigation start until the next seed, so nothing reloads the outgoing view.
+let listNavigating = $state(false);
+let liveRefreshScheduled = false;
+// A listener registry, not rendered state.
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
+const removalListeners = new Set<JobsRemovedListener>();
 
 // Cheap, always-fresh aggregate counts/totals for the whole job set
 let summary = $state<JobsSummary>(zeroSummary());
@@ -139,63 +180,174 @@ function filtersBody(): Record<string, string> | undefined {
     : undefined;
 }
 
-async function loadListPage(reset: boolean): Promise<void> {
-  if (!browser) {
-    return;
-  }
-  if (reset) {
-    listLoading = true;
-  } else {
-    if (listLoadingMore || listLoading || listJobs.length >= listTotal) {
-      return;
-    }
-    listLoadingMore = true;
-  }
+interface ListPagePayload {
+  jobs: JobListItem[];
+  total: number;
+  facets?: JobListFacets;
+}
 
-  const requestId = reset ? ++listRequestId : listRequestId;
-  const offset = reset ? 0 : listOffset;
-
+async function fetchListPage(query: string): Promise<ListPagePayload | string> {
   try {
-    const response = await fetch(buildListQuery(offset));
+    const response = await fetch(query);
     const payload = await response.json();
-    if (requestId !== listRequestId) {
-      return;
+    if (response.ok && payload.success && payload.data) {
+      return payload.data as ListPagePayload;
     }
-    if (payload.success && payload.data) {
-      const {
-        jobs: pageJobs,
-        total,
-        facets,
-      } = payload.data as { jobs: JobListItem[]; total: number; facets?: JobListFacets };
-      listFacets = facets ?? null;
-      if (reset) {
-        listJobs = pageJobs;
-      } else {
-        const existingIds = new Set(listJobs.map((job) => job.id));
-        const deduped = pageJobs.filter((job) => !existingIds.has(job.id));
-        listJobs = [...listJobs, ...deduped];
-      }
-      listTotal = total;
-      listOffset = listJobs.length;
-      scheduleQueuePoll();
-    }
+    return payload.error ?? 'Failed to load jobs.';
   } catch (error) {
     logger.error('Failed to load jobs list:', error);
-  } finally {
-    if (requestId === listRequestId) {
-      listLoading = false;
-      listLoadingMore = false;
-    }
+    return 'Failed to load jobs.';
   }
+}
+
+function applyListPage(page: ListPagePayload, reset: boolean): void {
+  listFacets = page.facets ?? null;
+  if (reset) {
+    listJobs = page.jobs;
+  } else {
+    const existingIds = new Set(listJobs.map((job) => job.id));
+    listJobs = [...listJobs, ...page.jobs.filter((job) => !existingIds.has(job.id))];
+  }
+  listTotal = page.total;
+  listOffset = listJobs.length;
+  scheduleQueuePoll();
+}
+
+async function resetList(): Promise<void> {
+  if (!browser || listNavigating) {
+    return;
+  }
+  const token = beginReset(listGate);
+  listLoading = true;
+  listLoadingMore = false;
+  loadMoreError = null;
+
+  const result = await fetchListPage(buildListQuery(0));
+  if (!finishReset(listGate, token, typeof result !== 'string')) {
+    return;
+  }
+  listLoading = false;
+  if (typeof result === 'string') {
+    listError = result;
+    return;
+  }
+  listError = null;
+  applyListPage(result, true);
+}
+
+async function appendListPage(): Promise<void> {
+  if (!browser || listLoadingMore || listLoading || listJobs.length >= listTotal) {
+    return;
+  }
+  const token = beginLoadMore(listGate);
+  if (!token) {
+    return;
+  }
+  listLoadingMore = true;
+  loadMoreError = null;
+
+  const result = await fetchListPage(buildListQuery(listOffset));
+  if (!isCurrent(listGate, token)) {
+    return;
+  }
+  listLoadingMore = false;
+  if (typeof result === 'string') {
+    loadMoreError = result;
+    return;
+  }
+  applyListPage(result, false);
+}
+
+function loadListPage(reset: boolean): Promise<void> {
+  return reset ? resetList() : appendListPage();
 }
 
 function loadMore(): Promise<void> {
-  return loadListPage(false);
+  return appendListPage();
 }
 
 function setListParams(params: ListParams): void {
+  beginViewChange(listGate);
   listParams = params;
-  void loadListPage(true);
+  listError = null;
+  void resetList();
+}
+
+/** Navigation has begun: pending list responses and actions belong to the outgoing view. */
+function invalidateView(): void {
+  beginViewChange(listGate);
+  listNavigating = true;
+}
+
+/** Navigation was canceled or failed: reload the view that is still shown. */
+function recoverView(): void {
+  listNavigating = false;
+  void resetList();
+}
+
+// Called before the change is applied, so a list response issued earlier
+// cannot mark the changed list ready.
+function noteLiveRowChange(jobId: string, change: LiveRowChange): void {
+  if (!listJobs.some((row) => row.id === jobId)) {
+    return;
+  }
+  if (!liveChangeAffectsMembership(listParams.filters, change)) {
+    return;
+  }
+  beginReset(listGate);
+  listLoadingMore = false;
+  if (liveRefreshScheduled || listNavigating) {
+    return;
+  }
+  liveRefreshScheduled = true;
+  setTimeout(() => {
+    liveRefreshScheduled = false;
+    void resetList();
+  }, 0);
+}
+
+function onJobsRemoved(listener: JobsRemovedListener): () => void {
+  removalListeners.add(listener);
+  return () => removalListeners.delete(listener);
+}
+
+function notifyRemoved(ids: readonly string[]): void {
+  if (ids.length === 0) {
+    return;
+  }
+  for (const listener of removalListeners) {
+    try {
+      listener(ids);
+    } catch (error) {
+      logger.error('Jobs removal listener failed:', error);
+    }
+  }
+}
+
+/** Captures the jobs matching the committed filters, as the server reads them. */
+async function fetchMatchingJobs(): Promise<FetchMatchingJobsResult> {
+  const token: ListToken | null = readyToken(listGate);
+  if (!browser || !token) {
+    return { ok: false, stale: true };
+  }
+  const params = filtersToApiParams(listParams.filters);
+  try {
+    const response = await fetch(`/api/jobs/ids?${params}`);
+    const payload = await response.json();
+    if (!isReadyAndCurrent(listGate, token)) {
+      return { ok: false, stale: true };
+    }
+    if (!response.ok || !payload.success || !payload.data) {
+      return { ok: false, stale: false, error: payload.error ?? 'Failed to select jobs.' };
+    }
+    return { ok: true, jobs: payload.data.jobs as SelectedJob[] };
+  } catch (error) {
+    logger.error('Failed to select matching jobs:', error);
+    if (!isReadyAndCurrent(listGate, token)) {
+      return { ok: false, stale: true };
+    }
+    return { ok: false, stale: false, error: 'Failed to select jobs.' };
+  }
 }
 
 async function loadSummary(): Promise<void> {
@@ -286,6 +438,9 @@ function addNewJob(newJob: NewJob, isVisible: boolean): void {
 }
 
 function markRetried(jobId: string, retriedByJobId: string): void {
+  if (listJobs.some((row) => row.id === jobId && row.retryable)) {
+    noteLiveRowChange(jobId, { retryable: true });
+  }
   for (const target of [detailJobs[jobId], ...listJobs, ...summary.recent]) {
     if (target?.id === jobId) {
       target.retriedByJobId = retriedByJobId;
@@ -593,6 +748,9 @@ function updateJobStatus(
 
   const listRow = listJobs.find((row) => row.id === jobId);
   if (listRow) {
+    if (listRow.status !== status) {
+      noteLiveRowChange(jobId, { status: true });
+    }
     listRow.status = status;
     if (exitCode !== undefined) {
       listRow.exitCode = exitCode;
@@ -652,8 +810,12 @@ async function fetchJobDetails(jobId: string) {
       }
       const listRow = listJobs.find((row) => row.id === jobId);
       if (listRow) {
+        const retryable = jobData.retryable ?? false;
+        if (listRow.retryable !== retryable) {
+          noteLiveRowChange(jobId, { retryable: true });
+        }
         listRow.retriedByJobId = jobData.retriedByJobId;
-        listRow.retryable = jobData.retryable ?? false;
+        listRow.retryable = retryable;
       }
     }
   } catch (error) {
@@ -698,47 +860,71 @@ async function retryJob(jobId: string): Promise<RetryJobResult> {
 }
 
 // Idempotent: a poll that raced a same-tab delete shouldn't lower listTotal twice.
+// Listeners hear about the removal even when the job was never loaded here,
+// since it may still be part of an off-page selection.
 function removeJobLocally(jobId: string): void {
   const job = detailJobs[jobId];
   const wasListed = listJobs.some((row) => row.id === jobId);
-  if (!job && !wasListed) {
-    return;
+  if (job || wasListed) {
+    if (job?.eventSource) {
+      job.eventSource.close();
+    }
+    if (job) {
+      const { [jobId]: _removed, ...rest } = detailJobs;
+      detailJobs = rest;
+    }
+    if (wasListed) {
+      listJobs = listJobs.filter((row) => row.id !== jobId);
+      listOffset = listJobs.length;
+    }
+    listTotal = Math.max(0, listTotal - 1);
   }
-
-  if (job?.eventSource) {
-    job.eventSource.close();
-  }
-  if (job) {
-    const { [jobId]: _removed, ...rest } = detailJobs;
-    detailJobs = rest;
-  }
-  if (wasListed) {
-    listJobs = listJobs.filter((row) => row.id !== jobId);
-    listOffset = listJobs.length;
-  }
-  listTotal = Math.max(0, listTotal - 1);
+  notifyRemoved([jobId]);
 }
 
-async function deleteJob(jobId: string): Promise<void> {
+async function deleteJob(jobId: string): Promise<DeleteJobResult> {
   if (!browser) {
-    return;
+    return { success: false, error: 'Cannot delete a job during SSR' };
   }
 
   try {
-    const response = await fetch(`/api/command/job/${jobId}`, { method: 'DELETE' });
-    const data = await response.json();
-    if (data.success) {
+    const response = await fetch(`/api/command/job/${encodeURIComponent(jobId)}`, {
+      method: 'DELETE',
+    });
+    const payload = await response.json();
+    if (response.ok && payload.success) {
       removeJobLocally(jobId);
       void loadSummary();
+      return { success: true };
     }
+    // The job may already be gone; a reload shows what is left.
+    void resetList();
+    return { success: false, error: payload.error ?? 'Failed to delete job.' };
   } catch (error) {
     logger.error('Failed to delete job:', error);
+    return { success: false, error: 'Failed to delete job.' };
   }
 }
 
-async function deleteJobsBulk(ids: string[]): Promise<void> {
+function forgetDeletedJobs(ids: readonly string[]): void {
+  const idSet = new Set(ids);
+  const remaining: Record<string, ClientJob> = {};
+  for (const [key, value] of Object.entries(detailJobs)) {
+    if (idSet.has(key)) {
+      value.eventSource?.close();
+    } else {
+      remaining[key] = value;
+    }
+  }
+  detailJobs = remaining;
+  listJobs = listJobs.filter((row) => !idSet.has(row.id));
+  listOffset = listJobs.length;
+}
+
+/** Deletes exactly these IDs. The reported count excludes jobs that were already gone. */
+async function deleteJobs(ids: readonly string[]): Promise<DeleteJobsResult> {
   if (!browser || ids.length === 0) {
-    return;
+    return { success: false, error: 'No jobs to delete.' };
   }
 
   try {
@@ -747,55 +933,20 @@ async function deleteJobsBulk(ids: string[]): Promise<void> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ids }),
     });
-    const data = await response.json();
-    if (data.success) {
-      const idSet = new Set(ids);
-      for (const id of ids) {
-        detailJobs[id]?.eventSource?.close();
-      }
-      const remaining: Record<string, ClientJob> = {};
-      for (const [key, value] of Object.entries(detailJobs)) {
-        if (!idSet.has(key)) {
-          remaining[key] = value;
-        }
-      }
-      detailJobs = remaining;
-
-      await Promise.all([loadSummary(), loadListPage(true)]);
+    const payload = await response.json();
+    if (!response.ok || !payload.success || !payload.data) {
+      return { success: false, error: payload.error ?? 'Failed to delete jobs.' };
     }
+
+    // Every submitted ID is absent now, whether this request or something else removed it.
+    forgetDeletedJobs(ids);
+    notifyRemoved(ids);
+    void loadSummary();
+    void resetList();
+    return { success: true, deletedCount: payload.data.deletedCount as number };
   } catch (error) {
     logger.error('Failed to delete jobs:', error);
-  }
-}
-
-// Deletes every job matching the active filters, or every job when none is active.
-async function deleteAllJobs(): Promise<void> {
-  if (!browser) {
-    return;
-  }
-
-  const filters = filtersBody();
-  try {
-    const response = await fetch('/api/jobs', {
-      method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ all: true, filters }),
-    });
-    const data = await response.json();
-    if (data.success) {
-      // A filtered delete leaves unmatched detail jobs alone. The queue poll
-      // drops any that were deleted.
-      if (!filters) {
-        for (const job of Object.values(detailJobs)) {
-          job.eventSource?.close();
-        }
-        detailJobs = {};
-      }
-
-      await Promise.all([loadSummary(), loadListPage(true)]);
-    }
-  } catch (error) {
-    logger.error('Failed to delete all jobs:', error);
+    return { success: false, error: 'Failed to delete jobs.' };
   }
 }
 
@@ -827,7 +978,7 @@ async function retryAllFailedJobs(): Promise<RetryAllFailedJobsResult> {
       }
     }
 
-    await Promise.all([loadSummary(), loadListPage(true)]);
+    await Promise.all([loadSummary(), resetList()]);
     reconnectToRunningJobs();
     return { success: true, total, accepted, failed };
   } catch (error) {
@@ -843,6 +994,8 @@ function markStartedLocally(jobId: string): void {
   }
   const listRow = listJobs.find((row) => row.id === jobId);
   if (listRow?.status === 'waiting') {
+    // The server also moved startTime to the moment the job left the queue.
+    noteLiveRowChange(jobId, { status: true, startTime: true });
     listRow.status = 'running';
   }
 }
@@ -899,6 +1052,14 @@ async function pollWaitingJobs(): Promise<void> {
         continue;
       }
       changed = true;
+      const loaded = listJobs.find((item) => item.id === row.id);
+      if (loaded) {
+        noteLiveRowChange(row.id, {
+          status: loaded.status !== row.status,
+          startTime: loaded.startTime !== row.startTime,
+          retryable: loaded.retryable !== row.retryable,
+        });
+      }
       if (row.status === 'running') {
         markStartedLocally(row.id);
         connectToJob(row.id, row);
@@ -941,15 +1102,20 @@ function reconnectToRunningJobs(): void {
   scheduleQueuePoll();
 }
 
+/** Seeding starts a new view, so responses to requests made before it are dropped. */
 function initializeWithJobs(
   jobs: JobListItem[],
   total: number,
   params: ListParams = DEFAULT_LIST_PARAMS,
   facets: JobListFacets | null = null,
+  seed: SeedState = { ready: true, error: null },
 ): void {
-  listRequestId += 1;
+  seedGate(listGate, seed.ready);
+  listNavigating = false;
   listLoading = false;
   listLoadingMore = false;
+  listError = seed.error;
+  loadMoreError = null;
   listParams = params;
   listFacets = facets;
   listJobs = jobs;
@@ -1020,9 +1186,28 @@ export const jobStore = {
   get listFacets() {
     return listFacets;
   },
+  get listReady() {
+    return listGate.ready;
+  },
+  get listViewVersion() {
+    return listGate.viewVersion;
+  },
+  get listError() {
+    return listError;
+  },
+  get loadMoreError() {
+    return loadMoreError;
+  },
+  get listNavigating() {
+    return listNavigating;
+  },
   loadListPage,
   loadMore,
   setListParams,
+  invalidateView,
+  recoverView,
+  fetchMatchingJobs,
+  onJobsRemoved,
 
   // Summary
   get summary() {
@@ -1034,8 +1219,7 @@ export const jobStore = {
   startJob,
   deleteJob,
   retryJob,
-  deleteJobsBulk,
-  deleteAllJobs,
+  deleteJobs,
   retryAllFailedJobs,
   toggleJobVisibility,
   showJob,

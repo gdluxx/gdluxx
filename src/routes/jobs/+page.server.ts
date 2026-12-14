@@ -34,7 +34,10 @@ async function fetchData<T>(fetch: typeof globalThis.fetch, endpoint: string): P
 
 export const load: PageServerLoad = async ({ fetch, url }) => {
   const view = viewFromSearchParams(url.searchParams);
-  const params = filtersToApiParams(viewToFilters(view));
+  // Returned with the rows so the client seeds with the exact filters behind
+  // them, rather than resolving date presets a second time.
+  const filters = viewToFilters(view);
+  const params = filtersToApiParams(filters);
   params.set('sort', view.sort);
   params.set('dir', view.dir);
 
@@ -51,5 +54,6 @@ export const load: PageServerLoad = async ({ fetch, url }) => {
     facets: jobs?.facets ?? null,
     filterOptions: filterOptions ?? EMPTY_FILTER_OPTIONS,
     view,
+    filters,
   };
 };

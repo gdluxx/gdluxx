@@ -15,9 +15,7 @@ import {
   createJob as dbCreateJob,
   updateJob as dbUpdateJob,
   addJobOutput as dbAddJobOutput,
-  deleteJob as dbDeleteJob,
-  deleteJobs as dbDeleteJobs,
-  deleteAllJobs as dbDeleteAllJobs,
+  deleteJobsByIds as dbDeleteJobsByIds,
   readJobById,
   readJobOutputs,
   readJobsPage,
@@ -29,10 +27,11 @@ import {
   readRetrySource,
   readRetryableFailedJobIds,
   readJobListFacets,
-  readMatchingJobIds,
+  readMatchingJobs,
   readJobSource,
   createRetryJob,
   type JobsPageOptions,
+  type MatchingJobsResult,
 } from './jobsManager';
 import {
   isActiveJobStatus,
@@ -46,7 +45,7 @@ import {
 import { GALLERY_DL_MODE } from '$lib/server/galleryDlMode';
 import { jobQueue } from './jobQueue';
 import { parseQueuedExecution, type QueuedExecution } from './queuedExecution';
-import { hasActiveFilter } from '$lib/utils/jobFilters';
+import { MAX_SELECTED_JOBS } from '$lib/utils/jobSelection';
 
 export interface JobOutput {
   type: 'info' | 'stdout' | 'stderr' | 'error' | 'fatal' | 'status';
@@ -362,6 +361,11 @@ class JobManager {
     return { jobs, total: jobs.length };
   }
 
+  async getMatchingJobs(filters: JobFilters): Promise<MatchingJobsResult> {
+    await this.initializationPromise;
+    return readMatchingJobs(filters, MAX_SELECTED_JOBS);
+  }
+
   async getJobsSummary(): Promise<JobsSummary> {
     await this.initializationPromise;
     return readJobsSummary();
@@ -620,80 +624,33 @@ class JobManager {
     }
   }
 
+  /** Throws, leaving rows and in-memory jobs untouched, when the database delete fails. */
   async deleteJob(id: string): Promise<boolean> {
-    await this.initializationPromise;
-    const job: Job | undefined = this.jobs.get(id);
-    if (job) {
-      this.terminateInMemoryJob(job);
-      this.jobs.delete(id);
-    }
-
-    let deletedFromDb = false;
-    try {
-      deletedFromDb = await dbDeleteJob(id);
-    } catch (error) {
-      logger.warn(`Failed to delete job from database for job ${id}:`, error);
-    }
-
-    if (!job && !deletedFromDb) {
-      return false;
-    }
-
-    logger.info(`Job ${id} deleted.`);
-    jobQueue.capacityChanged();
-    return true;
+    return (await this.deleteJobs([id])).length > 0;
   }
 
-  async deleteJobs(ids: string[]): Promise<number> {
+  /**
+   * Commits the row deletion first and only then stops in-memory work, so a
+   * rejected delete never cancels a job whose row remains. Returns the IDs the
+   * transaction actually removed. Throws when the database delete fails.
+   */
+  async deleteJobs(ids: readonly string[]): Promise<string[]> {
     await this.initializationPromise;
-    for (const id of ids) {
+    const deletedIds = dbDeleteJobsByIds(ids);
+    // No await between the commit and this cleanup: a starting job must not
+    // find itself still in the map after its row is gone.
+    for (const id of deletedIds) {
       const job = this.jobs.get(id);
       if (job) {
-        this.terminateInMemoryJob(job);
         this.jobs.delete(id);
+        this.terminateInMemoryJob(job);
       }
     }
-
-    try {
-      const deletedCount = dbDeleteJobs(ids);
-      logger.info(`Deleted ${deletedCount} job(s).`);
-      if (deletedCount) {
-        jobQueue.capacityChanged();
-      }
-      return deletedCount;
-    } catch (error) {
-      logger.warn('Failed to bulk delete jobs from database:', error);
-      return 0;
+    if (deletedIds.length > 0) {
+      logger.info(`Deleted ${deletedIds.length} job(s).`);
+      jobQueue.capacityChanged();
     }
-  }
-
-  /** With no active filter this is deleteAllJobs; otherwise matches go through deleteJobs. */
-  async deleteMatchingJobs(filters: JobFilters): Promise<number> {
-    await this.initializationPromise;
-    if (!hasActiveFilter(filters)) {
-      return this.deleteAllJobs();
-    }
-    return this.deleteJobs(readMatchingJobIds(filters));
-  }
-
-  async deleteAllJobs(): Promise<number> {
-    await this.initializationPromise;
-    for (const job of this.jobs.values()) {
-      this.terminateInMemoryJob(job);
-    }
-    this.jobs.clear();
-
-    try {
-      const deletedCount = dbDeleteAllJobs();
-      logger.info(`Deleted all ${deletedCount} job(s).`);
-      if (deletedCount) {
-        jobQueue.capacityChanged();
-      }
-      return deletedCount;
-    } catch (error) {
-      logger.warn('Failed to delete all jobs from database:', error);
-      return 0;
-    }
+    return deletedIds;
   }
 }
 

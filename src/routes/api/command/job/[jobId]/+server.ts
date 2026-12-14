@@ -11,10 +11,11 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { type Job, jobManager } from '$lib/server/jobs/jobManager';
 import type { RequestHandler } from './$types';
-import { createApiResponse, handleApiError } from '$lib/server/api-utils';
+import { createApiError, createApiResponse, handleApiError } from '$lib/server/api-utils';
 import { validateInput } from '$lib/server/validation/validation-utils';
 import { jobIdSchema } from '$lib/server/validation/command-validation';
 import { requireUser } from '$lib/server/auth/requireUser';
+import { jobIdParamsSchema } from '$lib/server/validation/jobs-validation';
 
 export const GET: RequestHandler = async ({ params, locals }: RequestEvent): Promise<Response> => {
   requireUser(locals);
@@ -45,15 +46,12 @@ export const DELETE: RequestHandler = async ({
 }: RequestEvent): Promise<Response> => {
   requireUser(locals);
   try {
-    const { jobId } = params;
-
-    validateInput({ jobId }, jobIdSchema);
-
-    if (!jobId) {
-      return handleApiError(new Error('Job ID is required'));
+    const parsed = jobIdParamsSchema.safeParse(params);
+    if (!parsed.success) {
+      return createApiError('Invalid job ID.', 400);
     }
 
-    const deleted: boolean = await jobManager.deleteJob(jobId);
+    const deleted: boolean = await jobManager.deleteJob(parsed.data.jobId);
 
     if (!deleted) {
       return handleApiError(new Error('Job not found'));

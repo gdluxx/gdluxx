@@ -13,8 +13,9 @@
   import { AnsiUp } from 'ansi_up';
   import DOMPurify from 'dompurify';
   import type { ClientJob } from '$lib/stores/jobs.svelte';
+  import { isActiveJobStatus } from '$lib/types/jobs';
   import { jobStore } from '$lib/stores/jobs.svelte';
-  import { Button, ConfirmModal, CopyTooltip, Modal } from '$lib/components/ui';
+  import { Button, ConfirmModal, CopyTooltip, Info, Modal } from '$lib/components/ui';
   import { Icon } from '$lib/components/index';
   import { getStatusColor, getStatusText } from '$lib/utils/jobStatus';
   import { copyToClipboard } from '$lib/utils/clipboard';
@@ -29,7 +30,10 @@
 
   let outputContainer: HTMLElement | null = $state(null);
   let followNewLogs = $state(true);
-  let showDeleteConfirm = $state(false);
+  // The job this dialog was opened for, fixed at open time.
+  let deleteTarget = $state.raw<{ id: string; url: string } | null>(null);
+  let deleting = $state(false);
+  let deleteError = $state<string | null>(null);
   let retrying = $state(false);
 
   const RETRY_TITLE =
@@ -131,16 +135,33 @@
   }
 
   function handleDismiss() {
-    showDeleteConfirm = true;
+    deleteError = null;
+    deleteTarget = { id: job.id, url: job.url };
   }
 
-  function confirmDelete() {
-    jobStore.deleteJob(job.id);
-    showDeleteConfirm = false;
+  async function confirmDelete() {
+    const target = deleteTarget;
+    if (!target || deleting) {
+      return;
+    }
+    deleting = true;
+    deleteError = null;
+    const result = await jobStore.deleteJob(target.id);
+    deleting = false;
+    if (deleteTarget !== target) {
+      return;
+    }
+    if (result.success) {
+      deleteTarget = null;
+    } else {
+      deleteError = result.error;
+    }
   }
 
   function cancelDelete() {
-    showDeleteConfirm = false;
+    if (!deleting) {
+      deleteTarget = null;
+    }
   }
 
   function formatOutput(output: (typeof job.output)[0]): string {
@@ -454,12 +475,37 @@
 </Modal>
 
 <ConfirmModal
-  show={showDeleteConfirm}
+  show={deleteTarget !== null}
   title="Delete job?"
-  message="This will permanently delete the job and its output history. This action cannot be reversed."
   confirmText="Delete job"
   cancelText="Cancel"
   confirmVariant="outline-danger"
+  confirmLoading={deleting}
   onConfirm={confirmDelete}
   onCancel={cancelDelete}
-/>
+>
+  {#if deleteTarget}
+    <p class="mb-3 leading-relaxed text-foreground">
+      This will permanently delete this job and its output history. This action cannot be reversed.
+    </p>
+    <p
+      class="mb-3 truncate text-sm text-muted-foreground"
+      title={deleteTarget.url}
+    >
+      {deleteTarget.url}
+    </p>
+    {#if isActiveJobStatus(job.status)}
+      <Info variant="warning">
+        Deleting cancels queued work and attempts to stop a running download.
+      </Info>
+    {/if}
+    {#if deleteError}
+      <Info
+        variant="error"
+        class="mt-3"
+      >
+        {deleteError}
+      </Info>
+    {/if}
+  {/if}
+</ConfirmModal>

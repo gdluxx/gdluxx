@@ -27,9 +27,23 @@
     isFiltered: boolean;
     onChange: (patch: Partial<JobListView>) => void;
     onClear: () => void;
+    /** True from the first keystroke until the debounced search commits or is canceled. */
+    searchPending?: boolean;
+    onSearchStart?: () => void;
   }
 
-  const { view, filterOptions, retryableCount, isFiltered, onChange, onClear }: Props = $props();
+  /* eslint-disable prefer-const, no-useless-assignment */
+  let {
+    view,
+    filterOptions,
+    retryableCount,
+    isFiltered,
+    onChange,
+    onClear,
+    searchPending = $bindable(false),
+    onSearchStart,
+  }: Props = $props();
+  /* eslint-enable prefer-const, no-useless-assignment */
 
   const SEARCH_DEBOUNCE_MS = 300;
   const RANGE_LABELS: Record<DateRangePreset, string> = {
@@ -49,18 +63,30 @@
   function onSearchInput(value: string) {
     draft = value;
     clearTimeout(debounceTimer);
+    searchPending = true;
+    onSearchStart?.();
     debounceTimer = setTimeout(() => {
       debounceTimer = undefined;
-      onChange({ q: value });
+      searchPending = false;
+      if (value.trim() !== view.q) {
+        onChange({ q: value });
+      }
     }, SEARCH_DEBOUNCE_MS);
+  }
+
+  /** Drops an uncommitted search so it cannot commit into another view. */
+  export function cancelPendingSearch() {
+    clearTimeout(debounceTimer);
+    debounceTimer = undefined;
+    searchPending = false;
+    draft = view.q;
   }
 
   function clearSearch() {
     if (!draft && !view.q) {
       return;
     }
-    clearTimeout(debounceTimer);
-    debounceTimer = undefined;
+    cancelPendingSearch();
     draft = '';
     onChange({ q: '' });
   }
@@ -242,6 +268,7 @@
         size="sm"
         onclick={() => {
           customRangeOpen = false;
+          cancelPendingSearch();
           onClear();
         }}
       >
