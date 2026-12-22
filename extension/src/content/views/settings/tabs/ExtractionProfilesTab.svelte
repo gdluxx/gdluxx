@@ -187,7 +187,7 @@
                 · Saved by {extractionStore.remoteBackupMeta.syncedBy}
               {/if}
             </p>
-            <p class="text-base-content/60 text-xs">
+            <p class="text-xs opacity-80">
               {extractionStore.remoteBackupMeta.profileCount} profile{extractionStore
                 .remoteBackupMeta.profileCount === 1
                 ? ''
