@@ -16,6 +16,7 @@ import {
   type JobStatusItem,
 } from '#src/background/apiProxy';
 import { expandJobResults } from '#src/shared/jobResults';
+import { randomUuid } from '#src/shared/uuid';
 import { corroborateAndMarkAbsent } from '#src/background/serverCompatSync';
 import { getServerCompat, isBlocked, mayAttempt } from '#src/shared/serverCompat';
 
@@ -126,7 +127,7 @@ export async function recordPendingBatch(
       return;
     }
     const now = Date.now();
-    const resolvedBatchId = batchId ?? crypto.randomUUID();
+    const resolvedBatchId = batchId ?? randomUuid();
     const untracked: CompletedJobResult[] = jobs.map((job) => ({
       jobId: job.jobId,
       url: job.url,
@@ -166,7 +167,7 @@ export async function recordPendingBatch(
       };
     } else {
       pending.push({
-        batchId: batchId ?? crypto.randomUUID(),
+        batchId: batchId ?? randomUuid(),
         createdAt: now,
         updatedAt: now,
         sealed: Boolean(final),

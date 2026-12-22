@@ -9,6 +9,7 @@
  */
 
 import { writable } from 'svelte/store';
+import { randomUuid } from '#src/shared/uuid';
 
 export type ToastType = 'info' | 'success' | 'warning' | 'error';
 
@@ -25,7 +26,7 @@ export interface ToastData {
 const toastsStore = writable<ToastData[]>([]);
 
 function show(toast: Omit<ToastData, 'id'>) {
-  const id = crypto.randomUUID();
+  const id = randomUuid();
   const newToast: ToastData = {
     id,
     dismissible: true,

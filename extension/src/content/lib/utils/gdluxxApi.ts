@@ -22,6 +22,7 @@ import type { CompatRefreshReason, CompatRefreshResult } from '#src/background/s
 import { loadSettings, saveSettings, validateServerUrl, type Settings } from '#utils/persistence';
 import type { ExtractionBundle } from '#src/content/types';
 import { expandJobResults } from '#src/shared/jobResults';
+import { randomUuid } from '#src/shared/uuid';
 import { recordSentUrls } from '#utils/storageSentHistory';
 
 type ProfilesBundle = { version: number; profiles: Record<string, unknown> };
@@ -231,7 +232,7 @@ export async function sendUrls(
 
   const limit = clamp(settings.maxBatchUrls || 200, 1, 10000);
 
-  const batchId = crypto.randomUUID();
+  const batchId = randomUuid();
 
   if (urls.length <= limit) {
     const result = await sendBackgroundRequest<ExternalSendResponse>({

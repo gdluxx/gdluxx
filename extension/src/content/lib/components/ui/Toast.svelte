@@ -10,6 +10,7 @@
 
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { randomUuid } from '#src/shared/uuid';
 
   type AlertType = 'info' | 'success' | 'warning' | 'error';
 
@@ -26,7 +27,7 @@
   }
 
   const {
-    id: _id = crypto.randomUUID(),
+    id: _id = randomUuid(),
     type = 'info',
     title,
     message,
