@@ -55,15 +55,10 @@ row.
 
 ## 5. gdluxx Connection
 
-The gdluxx Connection tab is where you enter your server URL and API key,
-required before you can send URLs, sync extraction profiles, or use remote
-profile backups, with a Test Connection button to verify them before saving.
-
-<div style="text-align: center;">
-
-![gdluxx server connection settings](5.gdluxx.png){.screenshot}
-
-</div>
+The gdluxx tab shows whether a connection is saved and links to the extension's
+connection page. Enter your server URL and API key there before you send URLs,
+sync extraction profiles, or use remote profile backups. A **Test connection**
+button verifies them before saving.
 
 ## 6. Appearance
 

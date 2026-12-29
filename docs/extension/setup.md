@@ -5,9 +5,13 @@ gdluxx server and how to authenticate.
 
 ## Initial Configuration
 
-### Step 1: Open the Popup
+### Step 1: Open the Connection Page
 
-Click the gdluxx extension icon in your browser toolbar. A small popup appears.
+Click the gdluxx extension icon in your browser toolbar, then click **Set up
+connection**. The connection page opens in its own tab.
+
+This page belongs to the extension, not to the site you're visiting, so websites
+can't read your server URL or API key from it.
 
 ### Step 2: Get Your API Key
 
@@ -24,14 +28,20 @@ You'll need an API key from gdluxx. In your gdluxx web interface:
 
 ### Step 3: Configure the Extension
 
-Back in the extension popup:
+Back on the connection page:
 
 1. **Server URL**: Enter where your gdluxx instance is running
    - Local: `http://localhost:7755`
    - Network: `http://192.168.1.100:7755`
    - Reverse proxy: `https://my-gdluxx.example.com`
 2. **API Key**: Paste the key you copied from step 2
-3. Click **Save Settings**
+3. Click **Test connection** to check both values
+4. Click **Save**
+
+To change the connection later, click **Connection settings** in the popup, or
+open **Settings > gdluxx** in the overlay and click **Change connection**. Your
+saved key is never shown again. Leave the key field blank to keep using it, or
+enter a new one to replace it.
 
 ### Step 4: Test It Works
 

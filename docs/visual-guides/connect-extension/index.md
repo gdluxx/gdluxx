@@ -38,38 +38,20 @@ The extension opens a confirmation page for the broader permission. Select
 
 </div>
 
-## 4. Open the Overlay Settings
+## 4. Open the Connection Page
 
-Open the extension overlay, then select the gear icon in its header to open the
-settings screen.
-
-<div style="text-align: center;">
-
-![Settings icon in the extension overlay](4-click-settings-icon.png){.screenshot}
-
-</div>
+Select the gdluxx extension in your browser toolbar again, then select **Set up
+connection**. The connection page opens in a new tab.
 
 ## 5. Configure the gdluxx Connection
 
-Select the **gdluxx** settings tab. Enter the full URL of your gdluxx server and
-paste the API key you generated earlier.
-
-<div style="text-align: center;">
-
-![gdluxx connection settings](5-click-gdluxx-tab.png){.screenshot}
-
-</div>
+Enter the full URL of your gdluxx server and paste the API key you generated
+earlier.
 
 ## 6. Test and Save the Connection
 
-Select **Test Connection**. After the extension reports **Connection
-successful!**, select **Save Settings** to keep the server URL and API key.
-
-<div style="text-align: center;">
-
-![Successful gdluxx connection test](6-click-test-connection-see-success.png){.screenshot}
-
-</div>
+Select **Test connection**. After the extension reports **Connection
+successful!**, select **Save** to keep the server URL and API key.
 
 ## 7. Send an Image
 

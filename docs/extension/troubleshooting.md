@@ -22,7 +22,7 @@ popup.
 3. **Is the API key correct?**
    - Regenerate a new key in gdluxx Settings > API Key Manager
    - Copy it exactly (no extra spaces)
-   - Paste it into the extension settings and save
+   - Paste it into the extension's connection page and save
 
 4. **Can you reach gdluxx from other devices?**
    - Try opening gdluxx in a different browser or device
@@ -125,7 +125,7 @@ they will "freeze". Reloading the page will fix it.
 1. Go to gdluxx Settings > API Key Manager
 2. Create a NEW key (not the old one)
 3. Copy the new key
-4. Go back to extension settings
+4. Click the extension icon, then **Connection settings**
 5. Paste the new key and save
 6. Try again
 

@@ -254,10 +254,14 @@ overlay header.
 
 ### gdluxx Connection
 
-- **Server URL** and **API Key** — required to send URLs, sync extraction
+Shows whether a connection is saved. **Set up connection** (or **Change
+connection**) opens the extension's connection page in a new tab, where you can
+edit:
+
+- **Server URL** and **API key**: required to send URLs, sync extraction
   profiles, or use remote backups.
-- **Test Connection** — verifies the server URL/API key before saving.
-- **Save Settings** / **Reset**.
+- **Test connection**: verifies the server URL and API key before saving.
+- **Save** and **Reset**.
 
 ### Appearance
 
