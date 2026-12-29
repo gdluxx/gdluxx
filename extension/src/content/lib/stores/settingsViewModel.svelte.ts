@@ -9,104 +9,11 @@
  */
 
 import { toastStore } from '#stores/toast';
-import { testConnection } from '#utils/messaging';
-import { saveSettings, validateServerUrl } from '#utils/persistence';
+import { saveSettings } from '#utils/persistence';
 import type { Settings } from '#utils/settings';
 import type { AppStore } from '#stores/app.svelte';
 
 export function createSettingsViewModel(appStore: AppStore, settings: Settings) {
-  let isTestingConnection = $state(false);
-  let isSavingSettings = $state(false);
-  let serverUrlError = $state(false);
-  let apiKeyError = $state(false);
-
-  async function test() {
-    if (isTestingConnection) return;
-    serverUrlError = false;
-    apiKeyError = false;
-    isTestingConnection = true;
-
-    const missingUrl = !settings.serverUrl;
-    const missingKey = !settings.apiKey;
-
-    if (missingUrl || missingKey) {
-      serverUrlError = missingUrl;
-      apiKeyError = missingKey;
-      toastStore.error('Please enter both Server URL and API Key');
-      isTestingConnection = false;
-      return;
-    }
-
-    try {
-      const res = await testConnection(settings.serverUrl, settings.apiKey);
-      if (res.success) {
-        toastStore.success(res.message || 'Connection test successful!');
-      } else {
-        toastStore.error(res.error || 'Connection test failed');
-      }
-    } catch (error) {
-      console.error('Connection test error:', error);
-      toastStore.error('Failed to test connection');
-    } finally {
-      isTestingConnection = false;
-    }
-  }
-
-  async function save() {
-    if (isSavingSettings) return;
-    serverUrlError = false;
-    apiKeyError = false;
-    isSavingSettings = true;
-
-    const missingUrl = !settings.serverUrl;
-    const missingKey = !settings.apiKey;
-
-    if (missingUrl || missingKey) {
-      serverUrlError = missingUrl;
-      apiKeyError = missingKey;
-      toastStore.error('Please enter both Server URL and API Key');
-      isSavingSettings = false;
-      return;
-    }
-
-    const v = validateServerUrl(settings.serverUrl);
-    if (!v.valid) {
-      serverUrlError = true;
-      toastStore.error(v.error ?? 'Invalid Server URL');
-      isSavingSettings = false;
-      return;
-    }
-
-    try {
-      // maxBatchUrls is background-learned (via ping) and not user editable
-      // here. The in memory `settings` snapshot can be stale relative to what
-      // was last persisted, so exclude it to avoid clobbering the learned value
-      const { maxBatchUrls, ...persistable } = settings;
-      void maxBatchUrls;
-      await saveSettings(persistable);
-      toastStore.success('Settings saved successfully!');
-    } catch (error) {
-      console.error('Save settings error:', error);
-      toastStore.error('Failed to save settings');
-    } finally {
-      isSavingSettings = false;
-    }
-  }
-
-  async function reset() {
-    if (!confirm('Are you sure you want to reset all gdluxx settings?')) return;
-
-    try {
-      settings.serverUrl = '';
-      settings.apiKey = '';
-      await saveSettings({ serverUrl: '', apiKey: '' });
-      toastStore.success('Settings reset successfully!');
-    } catch (error) {
-      console.error('Reset settings error:', error);
-      toastStore.error('Failed to reset settings');
-    }
-  }
-
   async function setTheme(value: string) {
     try {
       await appStore.applyTheme(value);
@@ -235,38 +142,7 @@ export function createSettingsViewModel(appStore: AppStore, settings: Settings) 
     }
   }
 
-  function clearServerUrlError() {
-    serverUrlError = false;
-  }
-
-  function clearApiKeyError() {
-    apiKeyError = false;
-  }
-
-  function setServerUrl(value: string) {
-    settings.serverUrl = value;
-  }
-
-  function setApiKey(value: string) {
-    settings.apiKey = value;
-  }
-
   return {
-    get isTestingConnection() {
-      return isTestingConnection;
-    },
-    get isSavingSettings() {
-      return isSavingSettings;
-    },
-    get serverUrlError() {
-      return serverUrlError;
-    },
-    get apiKeyError() {
-      return apiKeyError;
-    },
-    test,
-    save,
-    reset,
     setTheme,
     toggleDisplayMode,
     setImagePreviews,
@@ -278,10 +154,6 @@ export function createSettingsViewModel(appStore: AppStore, settings: Settings) 
     setSendTabHotkey,
     toggleGalleryHotkey,
     setGalleryHotkey,
-    setServerUrl,
-    setApiKey,
-    clearServerUrlError,
-    clearApiKeyError,
   } as const;
 }
 

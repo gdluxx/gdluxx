@@ -101,10 +101,20 @@ export interface MockBrowser {
   runtime: {
     id: string;
     getManifest: () => { version: string; manifest_version: number };
+    getURL: (path: string) => string;
+    openOptionsPage: ReturnType<typeof vi.fn>;
     sendMessage: ReturnType<typeof vi.fn>;
   };
   storage: {
     local: MockStorageArea;
+    onChanged: MockStorageArea['onChanged'];
+  };
+  permissions: {
+    contains: ReturnType<typeof vi.fn>;
+    onRemoved: { addListener: ReturnType<typeof vi.fn> };
+  };
+  cookies: {
+    getAll: ReturnType<typeof vi.fn>;
   };
   alarms: {
     create: ReturnType<typeof vi.fn>;
@@ -124,15 +134,42 @@ export interface MockBrowser {
   };
 }
 
+const EXTENSION_ORIGIN = 'chrome-extension://gdluxx-test-extension';
+
+export interface MockSender {
+  id?: string;
+  url?: string;
+  tab?: { id?: number; url?: string; cookieStoreId?: string };
+}
+
+export function contentSender(url: string, overrides: MockSender = {}): MockSender {
+  return { id: getMockBrowser().runtime.id, url, tab: { id: 1, url }, ...overrides };
+}
+
+export function extensionSender(page: string, overrides: MockSender = {}): MockSender {
+  return { id: getMockBrowser().runtime.id, url: `${EXTENSION_ORIGIN}${page}`, ...overrides };
+}
+
 function createMockBrowser(): MockBrowser {
+  const local = createStorageArea();
   return {
     runtime: {
       id: 'gdluxx-test-extension',
       getManifest: () => ({ version: '1.6.0', manifest_version: 3 }),
+      getURL: (path) => `${EXTENSION_ORIGIN}${path}`,
+      openOptionsPage: vi.fn(),
       sendMessage: vi.fn(),
     },
     storage: {
-      local: createStorageArea(),
+      local,
+      onChanged: local.onChanged,
+    },
+    permissions: {
+      contains: vi.fn(),
+      onRemoved: { addListener: vi.fn() },
+    },
+    cookies: {
+      getAll: vi.fn(),
     },
     alarms: {
       create: vi.fn(),
@@ -179,6 +216,9 @@ export async function resetMockBrowser(): Promise<void> {
   const browser = getMockBrowser();
   await browser.storage.local.clear();
   browser.runtime.sendMessage.mockReset();
+  browser.runtime.openOptionsPage.mockReset();
+  browser.permissions.contains.mockReset();
+  browser.cookies.getAll.mockReset();
   browser.alarms.create.mockReset();
   browser.alarms.clear.mockReset();
   browser.alarms.clearAll.mockReset();

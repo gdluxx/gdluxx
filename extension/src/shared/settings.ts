@@ -35,8 +35,6 @@ export function attachSettingsListener(): void {
     if (areaName !== 'local') return;
 
     const settingsKeys = [
-      'gdluxx_server_url',
-      'gdluxx_api_key',
       'gdluxx_hotkey',
       'gdluxx_hotkey_enabled',
       'gdluxx_send_tab_hotkey',

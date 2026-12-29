@@ -12,9 +12,10 @@
   import browser, { Tabs } from 'webextension-polyfill';
   import { onDestroy, onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { loadSettings } from '#utils/settings';
+  import { fetchConnectionStatus } from '#utils/messaging';
   import { loadSiteDirectory } from '#utils/persistence';
   import { isValidSiteDirectory } from '#utils/validation';
+  import { API_KEY_KEY, SERVER_URL_KEY } from '#src/shared/connection';
   import { ALL_URLS, formatOriginPattern } from '#src/shared/originPattern';
 
   const UNSUPPORTED_PAGE_MESSAGE = 'Overlay not supported on this page';
@@ -40,8 +41,7 @@
   let cookiesGranted = $state(false);
 
   // Send current tab state
-  let serverUrl = $state<string>('');
-  let apiKey = $state<string>('');
+  let isConfigured = $state(false);
   let isSending = $state(false);
 
   const statusClasses = $derived.by(() => {
@@ -54,8 +54,6 @@
         return 'bg-secondary-100 text-secondary-700 border border-secondary-200';
     }
   });
-
-  const isConfigured = $derived(serverUrl.trim() !== '' && apiKey.trim() !== '');
 
   const revokeAllIsLossy = $derived(
     REVOKE_ALL_REMOVES_INDIVIDUAL_GRANTS && individualOriginCount > 0,
@@ -206,6 +204,20 @@
     }
   }
 
+  async function refreshConnection(): Promise<void> {
+    isConfigured = (await fetchConnectionStatus()).configured;
+  }
+
+  async function handleOpenConnectionSettings(): Promise<void> {
+    try {
+      await browser.runtime.openOptionsPage();
+      window.close();
+    } catch (error) {
+      console.error('Failed to open connection settings', error);
+      showStatus('Failed to open the connection settings', 'error');
+    }
+  }
+
   async function handleSendCurrentTab(): Promise<void> {
     if (isSending) return;
 
@@ -223,7 +235,7 @@
     }
 
     if (!isConfigured) {
-      showStatus('Configure gdluxx URL and API key in the overlay settings first', 'info');
+      showStatus('Set up your gdluxx connection first', 'info');
       return;
     }
 
@@ -241,8 +253,6 @@
 
       const response = (await browser.runtime.sendMessage({
         action: 'sendUrl',
-        apiUrl: serverUrl,
-        apiKey: apiKey,
         tabUrl: tab.url,
         tabTitle: tab.title,
         ...(siteDirectory ? { siteDirectory } : {}),
@@ -430,28 +440,14 @@
   onMount(() => {
     void updatePermissionStatus();
 
-    void (async () => {
-      try {
-        const settings = await loadSettings();
-        serverUrl = settings.serverUrl;
-        apiKey = settings.apiKey;
-      } catch (error) {
-        console.error('Failed to load settings', error);
-      }
-    })();
+    void refreshConnection();
 
     const handleStorageChange: Parameters<typeof browser.storage.onChanged.addListener>[0] = (
       changes,
       area,
     ) => {
-      if (area !== 'local') return;
-      const serverUrlChange = changes.gdluxx_server_url;
-      if (serverUrlChange) {
-        serverUrl = typeof serverUrlChange.newValue === 'string' ? serverUrlChange.newValue : '';
-      }
-      const apiKeyChange = changes.gdluxx_api_key;
-      if (apiKeyChange) {
-        apiKey = typeof apiKeyChange.newValue === 'string' ? apiKeyChange.newValue : '';
+      if (area === 'local' && (SERVER_URL_KEY in changes || API_KEY_KEY in changes)) {
+        void refreshConnection();
       }
     };
 
@@ -503,9 +499,17 @@
 
       {#if !isConfigured}
         <div class="text-secondary-600 bg-secondary-100 rounded-lg p-2 text-xs">
-          Configure gdluxx server URL and API key in the overlay settings to use this feature.
+          Add your gdluxx server URL and API key to use this feature.
         </div>
       {/if}
+
+      <button
+        class={`btn w-full ${isConfigured ? 'btn-ghost btn-sm' : 'btn-primary'}`}
+        type="button"
+        onclick={() => void handleOpenConnectionSettings()}
+      >
+        {isConfigured ? 'Connection settings' : 'Set up connection'}
+      </button>
 
       {#if allowCurrentVisible}
         <button

@@ -14,6 +14,9 @@ import type { CookiePayload, CookieSameSite } from '#src/background/apiProxy';
 
 type BrowserCookie = Browser.cookies.Cookie;
 
+// Must match MAX_COOKIES_PER_DOMAIN in the server's cookie validation
+export const MAX_COOKIES_PER_SITE = 200;
+
 export interface CookieCaptureResult {
   success: boolean;
   cookies?: CookiePayload[];
@@ -37,6 +40,10 @@ function mapSameSite(value: unknown): CookieSameSite {
     default:
       return 'unspecified';
   }
+}
+
+function validExpiry(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 export async function captureCookiesForDomain(
@@ -88,6 +95,13 @@ export async function captureCookiesForDomain(
     // rather than replaces the query above.
     collect(await browser.cookies.getAll({ domain, ...store }));
 
+    if (collected.size > MAX_COOKIES_PER_SITE) {
+      return {
+        success: false,
+        error: `${domain} has ${collected.size} cookies, but gdluxx accepts at most ${MAX_COOKIES_PER_SITE} per site. Nothing was synced. Clear some of this site's cookies and try again.`,
+      };
+    }
+
     const cookies: CookiePayload[] = [...collected.values()].map((cookie) => ({
       name: cookie.name,
       value: cookie.value,
@@ -98,7 +112,7 @@ export async function captureCookiesForDomain(
       hostOnly: cookie.hostOnly,
       sameSite: mapSameSite(cookie.sameSite),
       session: cookie.session,
-      expirationDate: cookie.expirationDate,
+      expirationDate: validExpiry(cookie.expirationDate),
     }));
     return { success: true, cookies };
   } catch (error) {

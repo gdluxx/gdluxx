@@ -144,6 +144,8 @@ const EXTRACTION_BACKUP_ENDPOINT = '/api/extension/extraction';
 const COOKIES_ENDPOINT = '/api/extension/cookies';
 const JOBS_ENDPOINT = '/api/extension/jobs';
 
+const PING_TIMEOUT_MS = 15_000;
+
 export function ensureHttpScheme(url: string): string {
   if (url.startsWith('http://') || url.startsWith('https://')) {
     return url;
@@ -242,6 +244,7 @@ export async function proxyPing(
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({ extensionVersion: browser.runtime.getManifest().version }),
+      signal: AbortSignal.timeout(PING_TIMEOUT_MS),
     });
 
     type PingResponse = {

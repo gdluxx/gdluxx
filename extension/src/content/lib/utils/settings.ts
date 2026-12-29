@@ -8,11 +8,9 @@
  * as published by the Free Software Foundation.
  */
 
-import { getValue, setValue } from './storage';
+import { getValue, setValues } from './storage';
 
 export interface Settings {
-  serverUrl: string;
-  apiKey: string;
   hotkey: string;
   hotkeyEnabled: boolean;
   sendTabHotkey: string;
@@ -26,8 +24,6 @@ export interface Settings {
 }
 
 const DEFAULTS: Settings = {
-  serverUrl: '',
-  apiKey: '',
   hotkey: 'Alt+L',
   hotkeyEnabled: true,
   sendTabHotkey: '',
@@ -41,9 +37,7 @@ const DEFAULTS: Settings = {
 };
 
 const KEY_PREFIX = 'gdluxx_';
-const KEYS = {
-  serverUrl: `${KEY_PREFIX}server_url`,
-  apiKey: `${KEY_PREFIX}api_key`,
+const KEYS: Record<keyof Settings, string> = {
   hotkey: `${KEY_PREFIX}hotkey`,
   hotkeyEnabled: `${KEY_PREFIX}hotkey_enabled`,
   sendTabHotkey: `${KEY_PREFIX}send_tab_hotkey`,
@@ -60,8 +54,6 @@ export const SHOW_SENT_MARKS_KEY = KEYS.showSentMarks;
 
 export async function loadSettings(): Promise<Settings> {
   const [
-    serverUrl,
-    apiKey,
     hotkey,
     hotkeyEnabled,
     sendTabHotkey,
@@ -73,8 +65,6 @@ export async function loadSettings(): Promise<Settings> {
     maxBatchUrls,
     showSentMarks,
   ] = await Promise.all([
-    getValue(KEYS.serverUrl, DEFAULTS.serverUrl),
-    getValue(KEYS.apiKey, DEFAULTS.apiKey),
     getValue(KEYS.hotkey, DEFAULTS.hotkey),
     getValue(KEYS.hotkeyEnabled, DEFAULTS.hotkeyEnabled),
     getValue(KEYS.sendTabHotkey, DEFAULTS.sendTabHotkey),
@@ -88,8 +78,6 @@ export async function loadSettings(): Promise<Settings> {
   ]);
 
   return {
-    serverUrl,
-    apiKey,
     hotkey,
     hotkeyEnabled,
     sendTabHotkey,
@@ -104,40 +92,10 @@ export async function loadSettings(): Promise<Settings> {
 }
 
 export async function saveSettings(settings: Partial<Settings>): Promise<void> {
-  if (settings.serverUrl !== undefined) await setValue(KEYS.serverUrl, settings.serverUrl.trim());
-  if (settings.apiKey !== undefined) await setValue(KEYS.apiKey, settings.apiKey.trim());
-  if (settings.hotkey !== undefined) await setValue(KEYS.hotkey, settings.hotkey);
-  if (settings.hotkeyEnabled !== undefined)
-    await setValue(KEYS.hotkeyEnabled, settings.hotkeyEnabled);
-  if (settings.sendTabHotkey !== undefined)
-    await setValue(KEYS.sendTabHotkey, settings.sendTabHotkey);
-  if (settings.sendTabHotkeyEnabled !== undefined)
-    await setValue(KEYS.sendTabHotkeyEnabled, settings.sendTabHotkeyEnabled);
-  if (settings.galleryHotkey !== undefined)
-    await setValue(KEYS.galleryHotkey, settings.galleryHotkey);
-  if (settings.galleryHotkeyEnabled !== undefined)
-    await setValue(KEYS.galleryHotkeyEnabled, settings.galleryHotkeyEnabled);
-  if (settings.showImagePreviews !== undefined)
-    await setValue(KEYS.showImagePreviews, settings.showImagePreviews);
-  if (settings.showImageHoverPreview !== undefined)
-    await setValue(KEYS.showImageHoverPreview, settings.showImageHoverPreview);
-  if (settings.maxBatchUrls !== undefined) await setValue(KEYS.maxBatchUrls, settings.maxBatchUrls);
-  if (settings.showSentMarks !== undefined)
-    await setValue(KEYS.showSentMarks, settings.showSentMarks);
-}
-
-export function validateServerUrl(url: string): { valid: boolean; error?: string } {
-  if (!url || url.trim() === '') {
-    return { valid: false, error: 'Server URL is required' };
-  }
-
-  try {
-    const parsed = new URL(url.trim());
-    if (!['http:', 'https:'].includes(parsed.protocol)) {
-      return { valid: false, error: 'Only HTTP and HTTPS URLs are supported' };
-    }
-    return { valid: true };
-  } catch {
-    return { valid: false, error: 'Invalid URL format' };
-  }
+  const items = Object.fromEntries(
+    (Object.keys(KEYS) as Array<keyof Settings>)
+      .filter((key) => settings[key] !== undefined)
+      .map((key) => [KEYS[key], settings[key]]),
+  );
+  if (Object.keys(items).length > 0) await setValues(items);
 }

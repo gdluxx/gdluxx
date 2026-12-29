@@ -208,3 +208,24 @@ describe('recordPingFailure', () => {
     expect(await getServerCompat()).toBeNull();
   });
 });
+
+describe('stored record compatibility', () => {
+  test('the fingerprint matches ones stored by earlier releases', async () => {
+    const { computeFingerprint } = await loadServerCompat();
+    expect(computeFingerprint('https://gdluxx.example', 'test-api-key')).toBe('569aa019');
+  });
+
+  test.each([undefined, 'yesterday', null])(
+    'pingedAt %j reads as never pinged',
+    async (pingedAt) => {
+      const { getServerCompat, hasCapability, SERVER_COMPAT_STORAGE_KEY } =
+        await loadServerCompat();
+      await getMockBrowser().storage.local.set({
+        [SERVER_COMPAT_STORAGE_KEY]: { fingerprint: 'x', capabilities: [], checkedAt: 1, pingedAt },
+      });
+      const compat = await getServerCompat();
+      expect(compat?.pingedAt).toBeNull();
+      expect(hasCapability(compat, 'cookies.sync')).toBe('unknown');
+    },
+  );
+});

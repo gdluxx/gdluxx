@@ -49,49 +49,39 @@ function disableBackgroundScroll(disabled: boolean) {
   }
 }
 
+let overlay: EnsureResult | null = null;
+
 export function ensureShadowHost(): EnsureResult {
-  let host = document.getElementById(OVERLAY_HOST_ID) as HTMLDivElement | null;
-  if (!host) {
-    host = document.createElement('div');
+  if (!overlay) {
+    const host = document.createElement('div');
     host.id = OVERLAY_HOST_ID;
     applyHostStyles(host);
-    document.body.append(host);
-  } else {
-    applyHostStyles(host);
-  }
 
-  const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
+    const root = host.attachShadow({ mode: 'closed' });
 
-  let style = root.getElementById(OVERLAY_STYLE_ID) as HTMLStyleElement | null;
-  if (!style) {
-    style = document.createElement('style');
+    const style = document.createElement('style');
     style.id = OVERLAY_STYLE_ID;
     style.textContent = BASE_STYLE;
-    root.append(style);
-  }
 
-  let container = root.getElementById(OVERLAY_CONTAINER_ID) as HTMLDivElement | null;
-  if (!container) {
-    container = document.createElement('div');
+    const container = document.createElement('div');
     container.id = OVERLAY_CONTAINER_ID;
     container.className = 'overlay-root';
-    root.append(container);
+
+    root.append(style, container);
+    overlay = { host, root, container };
   }
 
+  if (!overlay.host.isConnected) document.body.append(overlay.host);
   disableBackgroundScroll(true);
 
-  return { host, root, container };
+  return overlay;
 }
 
 export function removeShadowHost(): void {
-  document.getElementById(OVERLAY_HOST_ID)?.remove();
+  overlay?.host.remove();
+  overlay = null;
   disableBackgroundScroll(false);
 }
-
-export const overlayIds = {
-  host: OVERLAY_HOST_ID,
-  container: OVERLAY_CONTAINER_ID,
-};
 
 export function injectCssIntoShadow(root: ShadowRoot, css: string, id = 'gdluxx-inline-style') {
   let style = root.getElementById(id) as HTMLStyleElement | null;

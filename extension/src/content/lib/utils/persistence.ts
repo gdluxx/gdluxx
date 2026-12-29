@@ -9,7 +9,7 @@
  */
 
 import { getValue, setValue } from './storage';
-export { loadSettings, saveSettings, validateServerUrl } from './settings';
+export { loadSettings, saveSettings } from './settings';
 export type { Settings } from './settings';
 import type { DisplayMode } from '#src/content/types';
 

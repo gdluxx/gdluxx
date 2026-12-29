@@ -12,7 +12,6 @@
   import { onMount } from 'svelte';
   import browser from 'webextension-polyfill';
   import { Button, Info } from '#components/ui';
-  import type { Settings } from '#utils/settings';
   import { formatTimestamp } from '#utils/formatters';
   import { toastStore } from '#stores/toast';
   import {
@@ -23,7 +22,6 @@
     type CookieBackupPayload,
     type CookiePermissionPayload,
   } from '#utils/messaging';
-  import { formatOriginPattern } from '#src/shared/originPattern';
   import {
     cookieSyncBlockedMessage,
     getServerCompat,
@@ -33,11 +31,10 @@
   } from '#src/shared/serverCompat';
 
   interface Props {
-    settings: Settings;
     isConfigured: boolean;
   }
 
-  const { settings, isConfigured }: Props = $props();
+  const { isConfigured }: Props = $props();
 
   let backupMeta = $state<CookieBackupPayload | null>(null);
   let metaLoading = $state(false);
@@ -48,9 +45,6 @@
   let serverCompat = $state<ServerCompat | null>(null);
 
   const currentDomain = $derived(typeof window !== 'undefined' ? window.location.hostname : '');
-  const currentOriginPattern = $derived(
-    typeof window !== 'undefined' ? formatOriginPattern(window.location.href) : null,
-  );
   const permissionBlocked = $derived(permission !== null && !permission.granted);
   const capabilityBlocked = $derived(isBlocked(serverCompat, 'cookies.sync'));
   const capabilityBlockedMessage = $derived(cookieSyncBlockedMessage(serverCompat));
@@ -74,7 +68,7 @@
     }
     metaLoading = true;
     try {
-      const res = await fetchCookieBackup(settings.serverUrl, settings.apiKey);
+      const res = await fetchCookieBackup();
       if (res.success && res.data) {
         backupMeta = res.data;
         if (showToast && res.message) toastStore.info(res.message);
@@ -88,11 +82,7 @@
   }
 
   async function refreshPermission(): Promise<void> {
-    if (!currentOriginPattern) {
-      permission = { granted: false, reason: 'origin' };
-      return;
-    }
-    const res = await checkCookiePermission(currentOriginPattern);
+    const res = await checkCookiePermission();
     permission = res.success && res.data ? res.data : null;
   }
   async function refreshServerCompat(): Promise<void> {
@@ -113,18 +103,13 @@
       toastStore.error(capabilityBlockedMessage);
       return;
     }
-    if (!currentDomain || !currentOriginPattern) {
+    if (!currentDomain) {
       toastStore.error("Unable to determine this site's address.");
       return;
     }
     syncing = true;
     try {
-      const res = await syncCookiesForDomain(
-        settings.serverUrl,
-        settings.apiKey,
-        currentDomain,
-        currentOriginPattern,
-      );
+      const res = await syncCookiesForDomain();
       if (res.success && res.data) {
         backupMeta = res.data;
         permission = { granted: true };
@@ -144,7 +129,7 @@
     if (!confirm(`Remove synced cookies for ${domain}?`)) return;
     domainDeleteBusyDomain = domain;
     try {
-      const res = await deleteCookieBackup(settings.serverUrl, settings.apiKey, domain);
+      const res = await deleteCookieBackup(domain);
       if (res.success && res.data) {
         if (res.data.deleted) {
           toastStore.success(res.message ?? `Removed cookies for ${domain}.`);
@@ -165,7 +150,7 @@
     if (!confirm('Remove all synced cookies from gdluxx?')) return;
     clearAllBusy = true;
     try {
-      const res = await deleteCookieBackup(settings.serverUrl, settings.apiKey);
+      const res = await deleteCookieBackup();
       if (res.success && res.data) {
         if (res.data.deleted) {
           backupMeta = null;

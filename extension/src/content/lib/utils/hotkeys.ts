@@ -103,6 +103,15 @@ export function captureHotkey(event: KeyboardEvent): string | null {
   return parts.length > 1 ? parts.join('+') : null;
 }
 
+/** The document only reports the host of a focused shadow root, so look inside our own roots. */
+export function resolveActiveElement(
+  active: Element | null,
+  privateRoots: ReadonlyArray<Pick<ShadowRoot, 'host' | 'activeElement'>>,
+): Element | null {
+  const root = privateRoots.find(({ host }) => host === active);
+  return root?.activeElement ?? active;
+}
+
 export function shouldIgnoreForTyping(target: Element | null): boolean {
   const element = target as HTMLElement | null;
   if (!element) return false;

@@ -16,15 +16,13 @@ import {
   readDisplayModePreference,
   persistThemePreference,
   persistDisplayModePreference,
-  validateServerUrl,
 } from '#utils/persistence';
+import { fetchConnectionStatus } from '#utils/messaging';
 
 export const DEFAULT_THEME = 'light';
 export const DEFAULT_DISPLAY_MODE: DisplayMode = 'modal';
 
 const DEFAULT_SETTINGS: Settings = {
-  serverUrl: '',
-  apiKey: '',
   hotkey: 'Alt+L',
   hotkeyEnabled: true,
   sendTabHotkey: '',
@@ -42,17 +40,20 @@ export function createAppStore() {
   let theme = $state<string>(DEFAULT_THEME);
   let displayMode = $state<DisplayMode>(DEFAULT_DISPLAY_MODE);
 
-  const isConfigured = $derived(
-    !!(settings.serverUrl && settings.apiKey && validateServerUrl(settings.serverUrl).valid),
-  );
+  let isConfigured = $state(false);
 
   const isFullscreen = $derived(displayMode === 'fullscreen');
+
+  async function refreshConnection(): Promise<void> {
+    isConfigured = (await fetchConnectionStatus()).configured;
+  }
 
   async function hydrate(): Promise<void> {
     const [loadedSettings, storedTheme, storedDisplayMode] = await Promise.all([
       loadSettings(),
       readThemePreference(DEFAULT_THEME),
       readDisplayModePreference(DEFAULT_DISPLAY_MODE),
+      refreshConnection(),
     ]);
 
     Object.assign(settings, loadedSettings);
@@ -85,6 +86,7 @@ export function createAppStore() {
       return isFullscreen;
     },
     hydrate,
+    refreshConnection,
     applyTheme,
     applyDisplayMode,
   } as const;

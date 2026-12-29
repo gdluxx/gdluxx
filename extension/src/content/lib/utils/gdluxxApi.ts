@@ -19,7 +19,7 @@ import type {
   ExternalSendResponse,
 } from '#src/background/apiProxy';
 import type { CompatRefreshReason, CompatRefreshResult } from '#src/background/serverCompatSync';
-import { loadSettings, saveSettings, validateServerUrl, type Settings } from '#utils/persistence';
+import { loadSettings, saveSettings } from '#utils/persistence';
 import type { ExtractionBundle } from '#src/content/types';
 import { expandJobResults } from '#src/shared/jobResults';
 import { randomUuid } from '#src/shared/uuid';
@@ -67,16 +67,18 @@ async function sendBackgroundRequest<T>(message: unknown): Promise<ApiResult<T>>
   }
 }
 
+export async function fetchConnectionStatus(): Promise<{ configured: boolean }> {
+  const res = await sendBackgroundRequest<{ configured: boolean }>({
+    action: 'getConnectionStatus',
+  });
+  return { configured: res.data?.configured === true };
+}
+
+export async function openConnectionSettings(): Promise<ApiResult> {
+  return sendBackgroundRequest({ action: 'openOptions' });
+}
+
 export async function testConnection(serverUrl: string, apiKey: string): Promise<ApiResult> {
-  if (!serverUrl || !apiKey) {
-    return { success: false, error: 'Server URL and API key are required' };
-  }
-
-  const validation = validateServerUrl(serverUrl);
-  if (!validation.valid) {
-    return { success: false, error: validation.error };
-  }
-
   return sendBackgroundRequest({
     action: 'ping',
     serverUrl,
@@ -130,7 +132,6 @@ function parseStaleLimitError(error: string | undefined): number | null {
 async function sendChunked(
   urls: string[],
   limit: number,
-  settings: Settings,
   customDirectory: string | undefined,
   siteDirectory: string | undefined,
   relearned: boolean,
@@ -157,8 +158,6 @@ async function sendChunked(
 
       const res = await sendBackgroundRequest<ExternalSendResponse>({
         action: 'sendCommand',
-        serverUrl: settings.serverUrl,
-        apiKey: settings.apiKey,
         urls: chunk,
         customDirectory,
         siteDirectory,
@@ -226,10 +225,6 @@ export async function sendUrls(
   }
 
   const settings = await loadSettings();
-  if (!settings.serverUrl || !settings.apiKey) {
-    return { success: false, error: 'gdluxx is not configured. Please check settings.' };
-  }
-
   const limit = clamp(settings.maxBatchUrls || 200, 1, 10000);
 
   const batchId = randomUuid();
@@ -237,8 +232,6 @@ export async function sendUrls(
   if (urls.length <= limit) {
     const result = await sendBackgroundRequest<ExternalSendResponse>({
       action: 'sendCommand',
-      serverUrl: settings.serverUrl,
-      apiKey: settings.apiKey,
       urls,
       customDirectory,
       siteDirectory,
@@ -268,7 +261,6 @@ export async function sendUrls(
     const chunkedResult = await sendChunked(
       urls,
       newLimit,
-      settings,
       customDirectory,
       siteDirectory,
       true,
@@ -281,7 +273,6 @@ export async function sendUrls(
   const chunkedResult = await sendChunked(
     urls,
     limit,
-    settings,
     customDirectory,
     siteDirectory,
     false,
@@ -291,279 +282,99 @@ export async function sendUrls(
   return chunkedResult;
 }
 
-export async function fetchProfileBackup(
-  serverUrl: string,
-  apiKey: string,
-): Promise<ApiResult<ProfileBackupPayload>> {
-  if (!serverUrl || !apiKey) {
-    return { success: false, error: 'Server URL and API key are required' };
-  }
-
-  const validation = validateServerUrl(serverUrl);
-  if (!validation.valid) {
-    return { success: false, error: validation.error };
-  }
-
+export async function fetchProfileBackup(): Promise<ApiResult<ProfileBackupPayload>> {
   return sendBackgroundRequest<ProfileBackupPayload>({
     action: 'getProfiles',
-    serverUrl,
-    apiKey,
   });
 }
 
 export async function saveProfileBackup(
-  serverUrl: string,
-  apiKey: string,
   bundle: ProfilesBundle,
   syncedBy?: string,
 ): Promise<ApiResult<ProfileBackupPayload>> {
-  if (!serverUrl || !apiKey) {
-    return { success: false, error: 'Server URL and API key are required' };
-  }
-
-  const validation = validateServerUrl(serverUrl);
-  if (!validation.valid) {
-    return { success: false, error: validation.error };
-  }
-
   return sendBackgroundRequest<ProfileBackupPayload>({
     action: 'saveProfiles',
-    serverUrl,
-    apiKey,
     bundle,
     syncedBy,
   });
 }
 
-export async function deleteProfileBackup(
-  serverUrl: string,
-  apiKey: string,
-): Promise<ApiResult<DeletePayload>> {
-  if (!serverUrl || !apiKey) {
-    return { success: false, error: 'Server URL and API key are required' };
-  }
-
-  const validation = validateServerUrl(serverUrl);
-  if (!validation.valid) {
-    return { success: false, error: validation.error };
-  }
-
+export async function deleteProfileBackup(): Promise<ApiResult<DeletePayload>> {
   return sendBackgroundRequest<DeletePayload>({
     action: 'deleteProfiles',
-    serverUrl,
-    apiKey,
   });
 }
 
-export async function fetchSubBackup(
-  serverUrl: string,
-  apiKey: string,
-): Promise<ApiResult<SubBackupPayload>> {
-  if (!serverUrl || !apiKey) {
-    return { success: false, error: 'Server URL and API key are required' };
-  }
-
-  const validation = validateServerUrl(serverUrl);
-  if (!validation.valid) {
-    return { success: false, error: validation.error };
-  }
-
+export async function fetchSubBackup(): Promise<ApiResult<SubBackupPayload>> {
   return sendBackgroundRequest<SubBackupPayload>({
     action: 'getSubs',
-    serverUrl,
-    apiKey,
   });
 }
 
 export async function saveSubBackup(
-  serverUrl: string,
-  apiKey: string,
   bundle: SubsBundle,
   syncedBy?: string,
 ): Promise<ApiResult<SubBackupPayload>> {
-  if (!serverUrl || !apiKey) {
-    return { success: false, error: 'Server URL and API key are required' };
-  }
-
-  const validation = validateServerUrl(serverUrl);
-  if (!validation.valid) {
-    return { success: false, error: validation.error };
-  }
-
   return sendBackgroundRequest<SubBackupPayload>({
     action: 'saveSubs',
-    serverUrl,
-    apiKey,
     bundle,
     syncedBy,
   });
 }
 
-export async function deleteSubBackup(
-  serverUrl: string,
-  apiKey: string,
-): Promise<ApiResult<DeletePayload>> {
-  if (!serverUrl || !apiKey) {
-    return { success: false, error: 'Server URL and API key are required' };
-  }
-
-  const validation = validateServerUrl(serverUrl);
-  if (!validation.valid) {
-    return { success: false, error: validation.error };
-  }
-
+export async function deleteSubBackup(): Promise<ApiResult<DeletePayload>> {
   return sendBackgroundRequest<DeletePayload>({
     action: 'deleteSubs',
-    serverUrl,
-    apiKey,
   });
 }
 
-export async function fetchExtractionBackup(
-  serverUrl: string,
-  apiKey: string,
-): Promise<ApiResult<ExtractionBackupPayload>> {
-  if (!serverUrl || !apiKey) {
-    return { success: false, error: 'Server URL and API key are required' };
-  }
-
-  const validation = validateServerUrl(serverUrl);
-  if (!validation.valid) {
-    return { success: false, error: validation.error };
-  }
-
+export async function fetchExtractionBackup(): Promise<ApiResult<ExtractionBackupPayload>> {
   return sendBackgroundRequest<ExtractionBackupPayload>({
     action: 'getExtraction',
-    serverUrl,
-    apiKey,
   });
 }
 
 export async function saveExtractionBackup(
-  serverUrl: string,
-  apiKey: string,
   bundle: ExtractionBundle,
   syncedBy?: string,
 ): Promise<ApiResult<ExtractionBackupPayload>> {
-  if (!serverUrl || !apiKey) {
-    return { success: false, error: 'Server URL and API key are required' };
-  }
-
-  const validation = validateServerUrl(serverUrl);
-  if (!validation.valid) {
-    return { success: false, error: validation.error };
-  }
-
   return sendBackgroundRequest<ExtractionBackupPayload>({
     action: 'saveExtraction',
-    serverUrl,
-    apiKey,
     bundle,
     syncedBy,
   });
 }
 
-export async function deleteExtractionBackup(
-  serverUrl: string,
-  apiKey: string,
-): Promise<ApiResult<DeletePayload>> {
-  if (!serverUrl || !apiKey) {
-    return { success: false, error: 'Server URL and API key are required' };
-  }
-
-  const validation = validateServerUrl(serverUrl);
-  if (!validation.valid) {
-    return { success: false, error: validation.error };
-  }
-
+export async function deleteExtractionBackup(): Promise<ApiResult<DeletePayload>> {
   return sendBackgroundRequest<DeletePayload>({
     action: 'deleteExtraction',
-    serverUrl,
-    apiKey,
   });
 }
 
-export async function fetchCookieBackup(
-  serverUrl: string,
-  apiKey: string,
-): Promise<ApiResult<CookieBackupPayload>> {
-  if (!serverUrl || !apiKey) {
-    return { success: false, error: 'Server URL and API key are required' };
-  }
-
-  const validation = validateServerUrl(serverUrl);
-  if (!validation.valid) {
-    return { success: false, error: validation.error };
-  }
-
+export async function fetchCookieBackup(): Promise<ApiResult<CookieBackupPayload>> {
   return sendBackgroundRequest<CookieBackupPayload>({
     action: 'getCookies',
-    serverUrl,
-    apiKey,
   });
 }
 
-export async function checkCookiePermission(
-  originPattern: string,
-): Promise<ApiResult<CookiePermissionState>> {
-  if (!originPattern) {
-    return { success: false, error: 'Unable to determine the current site.' };
-  }
-
+export async function checkCookiePermission(): Promise<ApiResult<CookiePermissionState>> {
   return sendBackgroundRequest<CookiePermissionState>({
     action: 'checkCookiePermission',
-    originPattern,
   });
 }
 
 export async function syncCookiesForDomain(
-  serverUrl: string,
-  apiKey: string,
-  domain: string,
-  originPattern: string,
   syncedBy?: string,
 ): Promise<ApiResult<CookieBackupPayload>> {
-  if (!serverUrl || !apiKey) {
-    return { success: false, error: 'Server URL and API key are required' };
-  }
-
-  const validation = validateServerUrl(serverUrl);
-  if (!validation.valid) {
-    return { success: false, error: validation.error };
-  }
-
-  if (!domain || !originPattern) {
-    return { success: false, error: 'Unable to determine the current site.' };
-  }
-
   return sendBackgroundRequest<CookieBackupPayload>({
     action: 'syncCookies',
-    serverUrl,
-    apiKey,
-    domain,
-    originPattern,
     syncedBy,
   });
 }
 
-export async function deleteCookieBackup(
-  serverUrl: string,
-  apiKey: string,
-  domain?: string,
-): Promise<ApiResult<DeletePayload>> {
-  if (!serverUrl || !apiKey) {
-    return { success: false, error: 'Server URL and API key are required' };
-  }
-
-  const validation = validateServerUrl(serverUrl);
-  if (!validation.valid) {
-    return { success: false, error: validation.error };
-  }
-
+export async function deleteCookieBackup(domain?: string): Promise<ApiResult<DeletePayload>> {
   return sendBackgroundRequest<DeletePayload>({
     action: 'deleteCookies',
-    serverUrl,
-    apiKey,
     domain,
   });
 }

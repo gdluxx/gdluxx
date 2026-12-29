@@ -12,16 +12,14 @@
   import { Button, Info, Modal } from '#components/ui';
   import type { ExtractionProfileStore } from '#stores/extractionProfileStore.svelte';
   import type { GalleryDisplayConfig } from '#src/content/types';
-  import type { Settings } from '#utils/settings';
   import { formatTimestamp, describeExtractionProfile } from '#utils/formatters';
 
   interface Props {
     extractionStore: ExtractionProfileStore;
-    settings: Settings;
     isConfigured: boolean;
   }
 
-  let { extractionStore, settings, isConfigured }: Props = $props();
+  let { extractionStore, isConfigured }: Props = $props();
 
   function cloneGalleryConfig(config: GalleryDisplayConfig): GalleryDisplayConfig {
     return {
@@ -118,7 +116,7 @@
       <div class="mb-3 flex flex-wrap gap-2">
         <Button
           variant="primary"
-          onclick={() => extractionStore.backupToRemote(settings.serverUrl, settings.apiKey)}
+          onclick={() => extractionStore.backupToRemote()}
           disabled={!isConfigured || extractionStore.backupLoading}
         >
           {#if extractionStore.backupLoading}
@@ -130,7 +128,7 @@
         </Button>
         <Button
           variant="secondary"
-          onclick={() => extractionStore.restoreFromRemote(settings.serverUrl, settings.apiKey)}
+          onclick={() => extractionStore.restoreFromRemote()}
           disabled={!isConfigured || extractionStore.backupLoading}
         >
           {#if extractionStore.backupLoading}
@@ -142,7 +140,7 @@
         </Button>
         <Button
           variant="ghost"
-          onclick={() => extractionStore.fetchBackupMeta(settings.serverUrl, settings.apiKey, true)}
+          onclick={() => extractionStore.fetchBackupMeta(true)}
           disabled={!isConfigured || extractionStore.backupLoading}
         >
           {#if extractionStore.backupLoading}
@@ -154,7 +152,7 @@
         </Button>
         <Button
           variant="ghost"
-          onclick={() => extractionStore.deleteRemoteBackup(settings.serverUrl, settings.apiKey)}
+          onclick={() => extractionStore.deleteRemoteBackup()}
           disabled={!isConfigured || extractionStore.backupLoading}
         >
           Clear remote backup

@@ -60,7 +60,6 @@ import {
 } from '#utils/storageExtractionProfiles';
 import { applySubRules, createSubRule, type SubResult, type SubRule } from '#utils/substitution';
 import {
-  validateServerUrl,
   readIgnoredExtractionProfileIds,
   persistIgnoredExtractionProfileIds,
 } from '#utils/persistence';
@@ -275,19 +274,6 @@ export function createExtractionProfileStore() {
     for (const value of next) {
       ignoredProfileIds.add(value);
     }
-  }
-
-  function ensureConfiguredForRemote(serverUrl: string, apiKey: string, showToast = true): boolean {
-    if (!serverUrl || !apiKey) {
-      if (showToast) toastStore.error('Configure your gdluxx server URL and API key first.');
-      return false;
-    }
-    const { valid, error } = validateServerUrl(serverUrl);
-    if (!valid) {
-      if (showToast) toastStore.error(error ?? 'Invalid server URL');
-      return false;
-    }
-    return true;
   }
 
   async function refreshFieldSupportWarning(): Promise<void> {
@@ -985,21 +971,13 @@ export function createExtractionProfileStore() {
 
   // ---- Remote backup ----
 
-  async function fetchBackupMeta(
-    serverUrl: string,
-    apiKey: string,
-    showToast = false,
-  ): Promise<void> {
-    if (!ensureConfiguredForRemote(serverUrl, apiKey, showToast)) {
-      remoteBackupMeta = null;
-      return;
-    }
+  async function fetchBackupMeta(showToast = false): Promise<void> {
     if (backupLoading) return;
     backupLoading = true;
     backupStatusMessage = '';
     try {
       await refreshFieldSupportWarning();
-      const res = await fetchExtractionBackup(serverUrl, apiKey);
+      const res = await fetchExtractionBackup();
       if (res.success && res.data) {
         setRemoteMeta(res.data);
         if (showToast && res.message) toastStore.info(res.message);
@@ -1016,18 +994,17 @@ export function createExtractionProfileStore() {
     }
   }
 
-  async function backupToRemote(serverUrl: string, apiKey: string): Promise<void> {
+  async function backupToRemote(): Promise<void> {
     if (backupLoading) {
       toastStore.warning('Remote operation already in progress');
       return;
     }
-    if (!ensureConfiguredForRemote(serverUrl, apiKey)) return;
     backupLoading = true;
     backupStatusMessage = '';
     try {
       await refreshFieldSupportWarning();
       const bundle = await exportExtractionProfiles();
-      const res = await saveExtractionBackup(serverUrl, apiKey, bundle);
+      const res = await saveExtractionBackup(bundle);
       if (res.success && res.data) {
         setRemoteMeta(res.data);
         toastStore.success(res.message ?? 'Backed up extraction profiles to gdluxx.');
@@ -1044,17 +1021,16 @@ export function createExtractionProfileStore() {
     }
   }
 
-  async function restoreFromRemote(serverUrl: string, apiKey: string): Promise<void> {
+  async function restoreFromRemote(): Promise<void> {
     if (backupLoading) {
       toastStore.warning('Remote operation already in progress');
       return;
     }
-    if (!ensureConfiguredForRemote(serverUrl, apiKey)) return;
     backupLoading = true;
     backupStatusMessage = '';
     try {
       await refreshFieldSupportWarning();
-      const res = await fetchExtractionBackup(serverUrl, apiKey);
+      const res = await fetchExtractionBackup();
       if (!res.success || !res.data) {
         toastStore.error(res.error ?? 'Failed to load extraction backup.');
         return;
@@ -1119,17 +1095,16 @@ export function createExtractionProfileStore() {
     pendingRestore = null;
   }
 
-  async function deleteRemoteBackup(serverUrl: string, apiKey: string): Promise<void> {
+  async function deleteRemoteBackup(): Promise<void> {
     if (backupLoading) {
       toastStore.warning('Remote operation already in progress');
       return;
     }
-    if (!ensureConfiguredForRemote(serverUrl, apiKey)) return;
     if (!confirm('Remove the remote extraction profile backup from gdluxx?')) return;
     backupLoading = true;
     backupStatusMessage = '';
     try {
-      const res = await deleteExtractionBackup(serverUrl, apiKey);
+      const res = await deleteExtractionBackup();
       if (res.success && res.data) {
         if (res.data.deleted) {
           setRemoteMeta(null);

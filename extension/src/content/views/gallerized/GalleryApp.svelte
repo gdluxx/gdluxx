@@ -20,11 +20,12 @@
   import type { GalleryDisplayConfig } from '#src/content/types';
 
   interface Props {
+    shadowRoot: ShadowRoot;
     onRegisterToggle?: (toggle: () => void) => void;
     onRegisterReinit?: (reinit: (url: string) => void) => void;
   }
 
-  const { onRegisterToggle, onRegisterReinit }: Props = $props();
+  const { shadowRoot, onRegisterToggle, onRegisterReinit }: Props = $props();
 
   const extractionProfiles = createExtractionProfileStore();
   const sentHistory = createSentHistoryStore();
@@ -61,7 +62,7 @@
   });
 
   function handleKeydown(e: KeyboardEvent): void {
-    if (!store.open) return;
+    if (!e.isTrusted || !store.open) return;
     if (e.key === 'Escape') {
       if (store.lightboxOpen) store.closeLightbox();
       else if (store.selectMode) store.exitSelectMode();
@@ -74,11 +75,14 @@
     }
   }
 
-  function handleGlobalClick(e: MouseEvent): void {
-    if (!store.sdOpen) return;
-    const path = e.composedPath();
-    const insideSd = path.some((el) => el instanceof Element && el.id === 'gz-sd');
-    if (!insideSd) store.closeSd();
+  // The root is closed, so document listeners only ever see its host as the target
+  function handleRootClick(e: Event): void {
+    if (e.target instanceof Element && e.target.closest('#gz-sd')) return;
+    store.closeSd();
+  }
+
+  function handleDocumentClick(e: MouseEvent): void {
+    if (e.target !== shadowRoot.host) store.closeSd();
   }
 
   const NAV_COOLDOWN_MS = 150;
@@ -106,8 +110,7 @@
     }
 
     // Over the grid: native scrolling; overscroll-behavior contains chaining
-    const overGrid = e.composedPath().some((el) => el instanceof Element && el.id === 'gz-grid');
-    if (overGrid) return;
+    if (shadowRoot.elementFromPoint(e.clientX, e.clientY)?.closest('#gz-grid')) return;
 
     // Anywhere else on screen: capture the wheel and scroll the grid
     e.preventDefault();
@@ -118,10 +121,12 @@
 
   $effect(() => {
     document.addEventListener('keydown', handleKeydown);
-    document.addEventListener('click', handleGlobalClick);
+    document.addEventListener('click', handleDocumentClick);
+    shadowRoot.addEventListener('click', handleRootClick);
     return () => {
       document.removeEventListener('keydown', handleKeydown);
-      document.removeEventListener('click', handleGlobalClick);
+      document.removeEventListener('click', handleDocumentClick);
+      shadowRoot.removeEventListener('click', handleRootClick);
     };
   });
 

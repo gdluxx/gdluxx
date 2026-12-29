@@ -32,7 +32,7 @@ describe('v0.11.0 ping fixture', () => {
     expect(pingFixtureEnvelope.data).not.toHaveProperty('capabilities');
   });
 
-  test("background.ts's write guard is false for this fixture, so the stored limit is never touched", () => {
+  test("the ping recorder's write guard is false for this fixture, so the stored limit is never touched", () => {
     const data = pingFixtureEnvelope.data as { maxBatchUrls?: unknown };
     expect(typeof data.maxBatchUrls === 'number').toBe(false);
   });

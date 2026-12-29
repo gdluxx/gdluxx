@@ -11,6 +11,7 @@
 <script lang="ts">
   /* global Event, HTMLSelectElement */
   import { untrack } from 'svelte';
+  import browser from 'webextension-polyfill';
   import { Icon } from '#components/ui';
   import { ToastContainer } from '#components/ui';
   import { registerGlobalEffects, focusElementOnce } from '#utils/globalEffects';
@@ -35,6 +36,7 @@
   } from '#views/main/components';
   import { ExtractionSection } from '#views/shared/extraction';
   import StatusBar from '#views/main/StatusBar.svelte';
+  import { API_KEY_KEY, SERVER_URL_KEY } from '#src/shared/connection';
   import { applyThemeToShadowRoot } from '#src/content/overlayHost';
   import { createAppStore } from '#stores/app.svelte';
   import { createSelectionStore } from '#stores/selectionStore.svelte';
@@ -90,11 +92,6 @@
   let showSelectorHelp = $state(false);
   let showScopeHelp = $state(false);
   let showSubRegexHelp = $state(false);
-
-  const serverUrlError = $derived(settingsVM.serverUrlError);
-  const apiKeyError = $derived(settingsVM.apiKeyError);
-  const isTestingConnection = $derived(settingsVM.isTestingConnection);
-  const isSavingSettings = $derived(settingsVM.isSavingSettings);
 
   const filteredLinks = $derived(extraction.filteredLinks);
   const filteredImages = $derived(extraction.filteredImages);
@@ -188,6 +185,19 @@
   });
 
   $effect(() => {
+    const handleStorageChange: Parameters<typeof browser.storage.onChanged.addListener>[0] = (
+      changes,
+      area,
+    ) => {
+      if (area === 'local' && (SERVER_URL_KEY in changes || API_KEY_KEY in changes)) {
+        void appStore.refreshConnection();
+      }
+    };
+    browser.storage.onChanged.addListener(handleStorageChange);
+    return () => browser.storage.onChanged.removeListener(handleStorageChange);
+  });
+
+  $effect(() => {
     const unsubscribe = onChange(() => {
       if (!shouldMergeAccumulated()) return;
       extraction.mergeImages(snapshot());
@@ -198,7 +208,7 @@
   async function initializeExtraction() {
     if (typeof window === 'undefined') return;
     await extractionProfiles.initialize(window.location.href);
-    await extractionProfiles.fetchBackupMeta(settings.serverUrl, settings.apiKey);
+    await extractionProfiles.fetchBackupMeta();
   }
 
   async function onSaveProfile() {
@@ -216,14 +226,6 @@
     populate();
   }
 
-  async function onTest() {
-    await settingsVM.test();
-  }
-
-  async function onSave() {
-    await settingsVM.save();
-  }
-
   async function onThemeChange(e: Event) {
     const target = e.target as HTMLSelectElement;
     const value = target.value;
@@ -239,10 +241,6 @@
 
   async function onToggleDisplayMode() {
     await settingsVM.toggleDisplayMode();
-  }
-
-  async function onReset() {
-    await settingsVM.reset();
   }
 
   async function onToggleImagePreviews(event: Event) {
@@ -294,16 +292,6 @@
 
   async function onGalleryHotkeyChange(newHotkey: string): Promise<void> {
     await settingsVM.setGalleryHotkey(newHotkey);
-  }
-
-  function onServerUrlChange(value: string) {
-    settingsVM.setServerUrl(value);
-    settingsVM.clearServerUrlError();
-  }
-
-  function onApiKeyChange(value: string) {
-    settingsVM.setApiKey(value);
-    settingsVM.clearApiKeyError();
   }
 
   function getPreviewDisplayUrl(url: string | null): string | null {
@@ -602,18 +590,7 @@
         />
 
         {#if activeSettingsTab === 'gdluxx'}
-          <GdluxxTab
-            {settings}
-            {serverUrlError}
-            {apiKeyError}
-            {isSavingSettings}
-            {isTestingConnection}
-            onServerUrlInput={onServerUrlChange}
-            onApiKeyInput={onApiKeyChange}
-            {onTest}
-            {onSave}
-            {onReset}
-          />
+          <GdluxxTab {isConfigured} />
         {/if}
         {#if activeSettingsTab === 'appearance'}
           <AppearanceTab
@@ -654,15 +631,11 @@
         {#if activeSettingsTab === 'extraction-profiles'}
           <ExtractionProfilesTab
             extractionStore={extractionProfiles}
-            {settings}
             {isConfigured}
           />
         {/if}
         {#if activeSettingsTab === 'cookies'}
-          <CookiesTab
-            {settings}
-            {isConfigured}
-          />
+          <CookiesTab {isConfigured} />
         {/if}
       </div>
     {/if}

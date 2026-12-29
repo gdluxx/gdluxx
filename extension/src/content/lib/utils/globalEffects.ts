@@ -12,13 +12,13 @@ import type { GlobalEffectsConfig } from '#src/content/types';
 
 export function registerGlobalEffects(config: GlobalEffectsConfig): () => void {
   const handleEscape = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') {
+    if (event.isTrusted && event.key === 'Escape') {
       config.onClose();
     }
   };
 
   const handleSaveShortcut = (event: KeyboardEvent) => {
-    if (!(event.ctrlKey || event.metaKey)) return;
+    if (!event.isTrusted || !(event.ctrlKey || event.metaKey)) return;
     const key = (event.key ?? '').toLowerCase();
     if (key !== 's') return;
     if (event.repeat) return;

@@ -11,6 +11,8 @@
 export {
   sendUrls,
   testConnection,
+  fetchConnectionStatus,
+  openConnectionSettings,
   fetchProfileBackup,
   saveProfileBackup,
   deleteProfileBackup,

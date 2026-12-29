@@ -19,9 +19,7 @@ import {
   recordPingFailure,
   recordPingSuccess,
 } from '#src/shared/serverCompat';
-
-const SERVER_URL_KEY = 'gdluxx_server_url';
-const API_KEY_KEY = 'gdluxx_api_key';
+import { API_KEY_KEY, readConnection, SERVER_URL_KEY } from '#src/shared/connection';
 
 const STALE_COMPAT_TTL_MS = 5 * 60 * 60 * 1000; // 5h
 
@@ -45,14 +43,6 @@ export interface CompatRefreshResult {
 
 let inFlightDemandPing: Promise<void> | null = null;
 
-async function readCredentials(): Promise<{ serverUrl: string; apiKey: string }> {
-  const stored = await browser.storage.local.get([SERVER_URL_KEY, API_KEY_KEY]);
-  return {
-    serverUrl: typeof stored[SERVER_URL_KEY] === 'string' ? stored[SERVER_URL_KEY] : '',
-    apiKey: typeof stored[API_KEY_KEY] === 'string' ? stored[API_KEY_KEY] : '',
-  };
-}
-
 export async function pingAndRecordCompat(
   serverUrl: string,
   apiKey: string,
@@ -64,6 +54,7 @@ export async function pingAndRecordCompat(
       serverVersion: result.data?.serverVersion,
       protocolVersion: result.data?.protocolVersion,
       capabilities: result.data?.capabilities,
+      maxBatchUrls: result.data?.maxBatchUrls,
     });
   } else {
     await recordPingFailure(fingerprint);
@@ -72,7 +63,7 @@ export async function pingAndRecordCompat(
 }
 
 async function pingIfConfigured(): Promise<void> {
-  const { serverUrl, apiKey } = await readCredentials();
+  const { serverUrl, apiKey } = await readConnection();
   if (!serverUrl || !apiKey) return;
   try {
     await pingAndRecordCompat(serverUrl, apiKey);
@@ -113,7 +104,7 @@ export async function refreshCompatOnDemand(
   reason: CompatRefreshReason,
   flag?: string,
 ): Promise<ProxyApiResult<CompatRefreshResult>> {
-  const { serverUrl, apiKey } = await readCredentials();
+  const { serverUrl, apiKey } = await readConnection();
   if (!serverUrl || !apiKey) {
     return { success: true, data: { pinged: false, throttled: false } };
   }
@@ -179,6 +170,33 @@ export async function invalidateAndRepingCompat(serverUrl: string, apiKey: strin
   } catch (error) {
     console.error('gdluxx: re-ping after credential change failed', error);
   }
+}
+
+// Firefox can report a key as changed when it was rewritten with the same value
+export function connectionChanged(
+  changes: Record<string, { oldValue?: unknown; newValue?: unknown }>,
+): boolean {
+  return [SERVER_URL_KEY, API_KEY_KEY].some(
+    (key) => key in changes && changes[key].oldValue !== changes[key].newValue,
+  );
+}
+
+let repingQueue: Promise<void> = Promise.resolve();
+let repingQueued = false;
+
+export function repingAfterConnectionChange(): Promise<void> {
+  if (repingQueued) return repingQueue;
+  repingQueued = true;
+  repingQueue = repingQueue.then(async () => {
+    repingQueued = false;
+    try {
+      const { serverUrl, apiKey } = await readConnection();
+      await invalidateAndRepingCompat(serverUrl, apiKey);
+    } catch (error) {
+      console.error('gdluxx: failed to refresh after a connection change', error);
+    }
+  });
+  return repingQueue;
 }
 
 export type CorroborationOutcome = 'confirmed-absent' | 'transient';

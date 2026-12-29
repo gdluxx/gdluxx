@@ -12,9 +12,9 @@ import { mount, unmount } from 'svelte';
 import OverlayApp from '#app/OverlayApp.svelte';
 import GalleryApp from '#views/gallerized/GalleryApp.svelte';
 import { ensureShadowHost, injectCssIntoShadow, removeShadowHost } from '#src/content/overlayHost';
-import { matchesHotkey, shouldIgnoreForTyping } from '#utils/hotkeys';
+import { matchesHotkey, resolveActiveElement, shouldIgnoreForTyping } from '#utils/hotkeys';
 import { getSettings, warmSettings, attachSettingsListener } from '#src/shared/settings';
-import { requestCompatRefresh } from '#utils/messaging';
+import { fetchConnectionStatus, requestCompatRefresh } from '#utils/messaging';
 import { buildCurrentTabSendPayload } from '#utils/sendCurrentTab';
 import { MAX_FALLBACK_URLS } from '#src/shared/extractionFallback';
 import tailwindCss from '#src/app.css?inline';
@@ -24,23 +24,19 @@ import browser from 'webextension-polyfill';
 const GALLERY_HOST_ID = 'gz-gallery-host';
 const GALLERY_CONTAINER_ID = 'gz-gallery-container';
 
-function ensureGalleryShadowHost(): { root: ShadowRoot; container: HTMLDivElement } {
-  let host = document.getElementById(GALLERY_HOST_ID) as HTMLDivElement | null;
-  if (!host) {
-    host = document.createElement('div');
-    host.id = GALLERY_HOST_ID;
-    host.style.cssText =
-      'position:fixed;inset:0;width:100%;height:100%;z-index:2147483645;pointer-events:none';
-    document.body.append(host);
-  }
-  const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
-  let container = root.getElementById(GALLERY_CONTAINER_ID) as HTMLDivElement | null;
-  if (!container) {
-    container = document.createElement('div');
-    container.id = GALLERY_CONTAINER_ID;
-    container.style.cssText = 'position:relative;width:100%;height:100%';
-    root.append(container);
-  }
+function createGalleryShadowHost(): { root: ShadowRoot; container: HTMLDivElement } {
+  const host = document.createElement('div');
+  host.id = GALLERY_HOST_ID;
+  host.style.cssText =
+    'position:fixed;inset:0;width:100%;height:100%;z-index:2147483645;pointer-events:none';
+
+  const root = host.attachShadow({ mode: 'closed' });
+  const container = document.createElement('div');
+  container.id = GALLERY_CONTAINER_ID;
+  container.style.cssText = 'position:relative;width:100%;height:100%';
+  root.append(container);
+  document.body.append(host);
+
   return { root, container };
 }
 
@@ -54,18 +50,22 @@ export default defineContentScript({
   registration: 'runtime',
   main: async (ctx) => {
     let overlayInstance: ReturnType<typeof mount> | null = null;
+    let overlayRoot: ShadowRoot | null = null;
     let galleryInstance: ReturnType<typeof mount> | null = null;
+    let galleryRoot: ShadowRoot | null = null;
     let galleryToggle: (() => void) | null = null;
     let galleryReinit: ((url: string) => void) | null = null;
     let hotkeyListenerAttached = false;
 
     const mountGallery = (): void => {
       if (galleryInstance) return;
-      const { root, container } = ensureGalleryShadowHost();
+      const { root, container } = createGalleryShadowHost();
+      galleryRoot = root;
       injectCssIntoShadow(root, galleryCss, 'gz-gallery-styles');
       galleryInstance = mount(GalleryApp, {
         target: container,
         props: {
+          shadowRoot: root,
           onRegisterToggle: (toggle: () => void) => {
             galleryToggle = toggle;
           },
@@ -80,12 +80,14 @@ export default defineContentScript({
       if (!overlayInstance) return;
       unmount(overlayInstance);
       overlayInstance = null;
+      overlayRoot = null;
       removeShadowHost();
     };
 
     const openOverlay = async (): Promise<void> => {
       if (overlayInstance) return;
       const { container, root } = ensureShadowHost();
+      overlayRoot = root;
       injectStyles(root);
       overlayInstance = mount(OverlayApp, {
         target: container,
@@ -107,12 +109,12 @@ export default defineContentScript({
       const settings = getSettings();
       if (!settings) return;
 
-      // Validate gdluxx configuration
-      if (!settings.serverUrl || !settings.apiKey) {
+      if (!(await fetchConnectionStatus()).configured) {
         await browser.runtime.sendMessage({
           action: 'showNotification',
           title: 'gdluxx Extension',
-          message: "You haven't configured gdluxx URL and API Key in extension settings",
+          message:
+            "gdluxx isn't connected yet. Click the extension icon to set up your connection.",
         });
         return;
       }
@@ -128,8 +130,6 @@ export default defineContentScript({
       try {
         const response = (await browser.runtime.sendMessage({
           action: 'sendUrl',
-          apiUrl: settings.serverUrl,
-          apiKey: settings.apiKey,
           tabUrl: tabUrl,
           tabTitle: tabTitle,
           ...(payload.fallbackUrls.length ? { fallbackUrls: payload.fallbackUrls } : {}),
@@ -163,15 +163,27 @@ export default defineContentScript({
       }
     };
 
+    const isTyping = (): boolean => {
+      const roots = [overlayRoot, galleryRoot].filter((root) => root !== null);
+      return shouldIgnoreForTyping(resolveActiveElement(document.activeElement, roots));
+    };
+
+    // Opening the overlay focuses its filter field, so without this the same hotkey couldn't close it
+    const closesOverlayWhileTyping = (event: KeyboardEvent): boolean =>
+      overlayRoot?.host === document.activeElement &&
+      !event.defaultPrevented &&
+      (event.ctrlKey || event.altKey || event.metaKey);
+
     // overlay hotkey takes priority
     const handleHotkey = (event: KeyboardEvent): void => {
+      if (!event.isTrusted) return;
       const settings = getSettings();
       if (!settings) return; // Settings not loaded yet
 
       // Check overlay hotkey first
       if (settings.hotkeyEnabled && settings.hotkey) {
         if (matchesHotkey(event, settings.hotkey)) {
-          if (shouldIgnoreForTyping(document.activeElement)) return;
+          if (isTyping() && !closesOverlayWhileTyping(event)) return;
           event.preventDefault();
           toggleOverlay();
           return; // Important: prevent checking other hotkeys
@@ -181,7 +193,7 @@ export default defineContentScript({
       // Check send-tab hotkey second
       if (settings.sendTabHotkeyEnabled && settings.sendTabHotkey) {
         if (matchesHotkey(event, settings.sendTabHotkey)) {
-          if (shouldIgnoreForTyping(document.activeElement)) return;
+          if (isTyping()) return;
           event.preventDefault();
           void sendCurrentTabToGdluxx(); // Intentionally ignore returned promise
           return;
@@ -191,7 +203,7 @@ export default defineContentScript({
       // Check gallery hotkey third
       if (settings.galleryHotkeyEnabled && settings.galleryHotkey) {
         if (matchesHotkey(event, settings.galleryHotkey)) {
-          if (shouldIgnoreForTyping(document.activeElement)) return;
+          if (isTyping()) return;
           event.preventDefault();
           galleryToggle?.();
           return;

@@ -12,7 +12,8 @@
   import { onMount } from 'svelte';
   import browser from 'webextension-polyfill';
   import { Button, Info } from '#components/ui';
-  import type { Settings } from '#utils/settings';
+  import { openConnectionSettings } from '#utils/messaging';
+  import { toastStore } from '#stores/toast';
   import {
     EXTENSION_KNOWN_PROTOCOL_VERSION,
     getServerCompat,
@@ -20,31 +21,7 @@
     type ServerCompat,
   } from '#src/shared/serverCompat';
 
-  interface GdluxxTabProps {
-    settings: Settings;
-    serverUrlError: boolean;
-    apiKeyError: boolean;
-    isSavingSettings: boolean;
-    isTestingConnection: boolean;
-    onServerUrlInput: (value: string) => void;
-    onApiKeyInput: (value: string) => void;
-    onTest: () => void | Promise<void>;
-    onSave: () => void | Promise<void>;
-    onReset: () => void | Promise<void>;
-  }
-
-  const {
-    settings = $bindable<Settings>(),
-    serverUrlError,
-    apiKeyError,
-    isSavingSettings,
-    isTestingConnection,
-    onServerUrlInput,
-    onApiKeyInput,
-    onTest,
-    onSave,
-    onReset,
-  }: GdluxxTabProps = $props();
+  const { isConfigured }: { isConfigured: boolean } = $props();
   let serverCompat = $state<ServerCompat | null>(null);
 
   const showProtocolUpdateBanner = $derived(
@@ -58,6 +35,11 @@
     } catch (error) {
       console.error('Failed to load server compatibility record', error);
     }
+  }
+
+  async function handleOpenSettings(): Promise<void> {
+    const res = await openConnectionSettings();
+    if (!res.success) toastStore.error(res.error ?? 'Failed to open the connection settings.');
   }
 
   onMount(() => {
@@ -95,104 +77,19 @@
   {/if}
   <div class="card bg-base-200 mb-4 shadow-xl">
     <div class="card-body">
-      <div class="card-title">Integration Settings</div>
-      <label
-        for="server-url"
-        class="block"
-      >
-        <span class="text-base-content mx-2 mb-1.5 block text-sm font-medium">
-          Server URL
-          <span class="text-error">*</span>
-        </span>
-        <div class="relative">
-          <input
-            id="server-url"
-            class={`input-bordered input focus:ring-primary/20 w-full pr-10 transition-all focus:ring-2 ${serverUrlError ? 'input-error focus:input-error' : 'focus:input-primary'} ${isSavingSettings || isTestingConnection ? 'input-disabled' : ''}`}
-            placeholder="http://localhost:5173 or https://gdluxx.example.com"
-            disabled={isSavingSettings || isTestingConnection}
-            value={settings.serverUrl}
-            oninput={(event) => onServerUrlInput((event.target as HTMLInputElement).value)}
-          />
-          {#if isSavingSettings || isTestingConnection}
-            <div class="absolute inset-y-0 right-0 flex items-center pr-3">
-              <span class="loading loading-sm loading-spinner"></span>
-            </div>
-          {/if}
-        </div>
-        {#if serverUrlError}
-          <p class="text-error mx-2 mt-1 text-sm">
-            {settings.serverUrl ? 'Invalid URL format' : 'This field is required'}
-          </p>
-        {:else}
-          <span class="text-base-content/60 mx-2 mt-1 block text-xs">
-            Enter the full URL/port to your gdluxx server
-          </span>
-        {/if}
-      </label>
-      <div class="mb-4">
-        <label
-          for="api-key"
-          class="block"
-        >
-          <span class="text-base-content mx-2 mb-1.5 block text-sm font-medium">
-            API Key
-            <span class="text-error">*</span>
-          </span>
-          <div class="relative">
-            <input
-              id="api-key"
-              class={`input-bordered input focus:ring-primary/20 w-full pr-10 transition-all focus:ring-2 ${apiKeyError ? 'input-error focus:input-error' : 'focus:input-primary'} ${isSavingSettings || isTestingConnection ? 'input-disabled' : ''}`}
-              type="password"
-              placeholder="Enter your gdluxx API key"
-              disabled={isSavingSettings || isTestingConnection}
-              value={settings.apiKey}
-              oninput={(event) => onApiKeyInput((event.target as HTMLInputElement).value)}
-            />
-            {#if isSavingSettings || isTestingConnection}
-              <div class="absolute inset-y-0 right-0 flex items-center pr-3">
-                <span class="loading loading-sm loading-spinner"></span>
-              </div>
-            {/if}
-          </div>
-          {#if apiKeyError}
-            <p class="text-error mx-2 mt-1 text-sm">This field is required</p>
-          {:else}
-            <span class="text-base-content/60 mx-2 mt-1 block text-xs">
-              Settings → API Keys in gdluxx
-            </span>
-          {/if}
-        </label>
-      </div>
+      <div class="card-title">gdluxx Connection</div>
+      <p class="text-base-content/70 text-sm">
+        {isConfigured
+          ? 'You already have a URL and API key saved.'
+          : 'Add your gdluxx server URL and API key to start sending to gdluxx.'}
+        They're edited on the extension's own page so websites can't read them.
+      </p>
       <div class="card-actions justify-end">
         <Button
-          variant="secondary"
-          onclick={onTest}
-          disabled={isTestingConnection || isSavingSettings}
-        >
-          {#if isTestingConnection}
-            <span class="loading loading-sm loading-spinner"></span>
-            Testing...
-          {:else}
-            Test Connection
-          {/if}
-        </Button>
-        <Button
           variant="primary"
-          onclick={onSave}
-          disabled={isSavingSettings || isTestingConnection}
+          onclick={handleOpenSettings}
         >
-          {#if isSavingSettings}
-            <span class="loading loading-sm loading-spinner"></span>
-            Saving...
-          {:else}
-            Save Settings
-          {/if}
-        </Button>
-        <Button
-          variant="ghost"
-          onclick={onReset}
-        >
-          Reset
+          {isConfigured ? 'Change connection' : 'Set up connection'}
         </Button>
       </div>
     </div>
