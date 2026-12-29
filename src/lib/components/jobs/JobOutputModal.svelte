@@ -10,13 +10,12 @@
 
 <script lang="ts">
   import { tick, untrack } from 'svelte';
-  import { AnsiUp } from 'ansi_up';
-  import DOMPurify from 'dompurify';
   import type { ClientJob } from '$lib/stores/jobs.svelte';
   import { isActiveJobStatus } from '$lib/types/jobs';
   import { jobStore } from '$lib/stores/jobs.svelte';
   import { Button, ConfirmModal, CopyTooltip, Info, Modal } from '$lib/components/ui';
   import { Icon } from '$lib/components/index';
+  import { createJobOutputFormatter } from '$lib/utils/jobOutput';
   import { getStatusColor, getStatusText } from '$lib/utils/jobStatus';
   import { copyToClipboard } from '$lib/utils/clipboard';
   import { clientLogger } from '$lib/client/logger';
@@ -46,9 +45,7 @@
     text: '',
   });
 
-  const ansiConverter = new AnsiUp();
-  ansiConverter.use_classes = false;
-  ansiConverter.escape_html = true;
+  const formatOutput = createJobOutputFormatter();
 
   function getLogScroller(): HTMLElement | null {
     return outputContainer?.closest<HTMLElement>('[data-modal-scroll-body]') ?? null;
@@ -162,28 +159,6 @@
     if (!deleting) {
       deleteTarget = null;
     }
-  }
-
-  function formatOutput(output: (typeof job.output)[0]): string {
-    let htmlContent = output.data;
-
-    if (output.type === 'stdout' || output.type === 'stderr') {
-      htmlContent = DOMPurify.sanitize(ansiConverter.ansi_to_html(output.data), {
-        ALLOWED_TAGS: ['span'],
-        ALLOWED_ATTR: ['style'],
-      });
-
-      // Custom styling for success/skip indicators
-      // added trim to handle carriage returns
-      const trimmedData = output.data.trim();
-      if (trimmedData.startsWith('✔ ')) {
-        htmlContent = `<span style="color: var(--color-success);">${htmlContent}</span>`;
-      } else if (trimmedData.startsWith('# ')) {
-        htmlContent = `<span style="color: var(--color-muted-foreground);">${htmlContent}</span>`;
-      }
-    }
-
-    return htmlContent;
   }
 
   function getOutputStyle(type: (typeof job.output)[0]['type']): string {
@@ -334,6 +309,7 @@
       </p>
     {:else}
       {#each job.output as output (output)}
+        {@const formatted = formatOutput(output)}
         <div class={`break-words whitespace-pre-wrap ${getOutputStyle(output.type)}`}>
           <span class="text-muted-foreground select-none">
             [{new Date(output.timestamp).toLocaleTimeString([], {
@@ -343,8 +319,12 @@
             })}]
           </span>
           <span>
-            <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-            {@html formatOutput(output)}
+            {#if formatted.kind === 'terminal'}
+              <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+              {@html formatted.html}
+            {:else}
+              {formatted.text}
+            {/if}
           </span>
         </div>
       {/each}
