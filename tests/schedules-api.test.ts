@@ -413,6 +413,149 @@ describe('GET/POST /api/schedules', () => {
   });
 });
 
+describe('stored schedules with impossible timing', () => {
+  const badOnce: Partial<CreateScheduleInput> = {
+    name: 'Bad',
+    status: 'paused',
+    recurrence: { kind: 'once', time: '09:00' },
+    startDate: '2026-02-30',
+    nextOccurrenceAt: null,
+  };
+  const put = (id: string, body: unknown) =>
+    putSchedule(
+      stubEvent({
+        user: { id: 'user-1' },
+        params: { scheduleId: id },
+        request: jsonRequest(`http://localhost/api/schedules/${id}`, 'PUT', body),
+      }),
+    );
+
+  test('GET lists good and bad schedules together', async () => {
+    seedUser('user-1');
+    scheduleManager.createSchedule(scheduleInput({ name: 'Good' }));
+    scheduleManager.createSchedule(scheduleInput(badOnce));
+    scheduleManager.createSchedule(scheduleInput({ name: 'Bad end', endDate: '2026-02-30' }));
+    scheduleManager.createSchedule(
+      scheduleInput({
+        name: 'Huge',
+        recurrence: {
+          kind: 'interval',
+          time: '09:00',
+          unit: 'hours',
+          every: Number.MAX_SAFE_INTEGER,
+        },
+        nextOccurrenceAt: 3.24e22,
+      }),
+    );
+
+    const response = await listSchedules(stubEvent({ user: { id: 'user-1' } }));
+    expect(response.status).toBe(200);
+    const { data } =
+      await readEnvelope<
+        Array<{ name: string; invalid: boolean; nextOccurrenceAt: number | null }>
+      >(response);
+    const byName = new Map(data?.map((row) => [row.name, row]));
+    expect(byName.get('Good')).toMatchObject({ invalid: false, nextOccurrenceAt: SEED_TS + 1000 });
+    for (const name of ['Bad', 'Bad end', 'Huge']) {
+      expect(byName.get(name)).toMatchObject({ invalid: true, nextOccurrenceAt: null });
+    }
+  });
+
+  test('resuming one 400s, and it can be fixed or deleted', async () => {
+    seedUser('user-1');
+    const { id } = scheduleManager.createSchedule(scheduleInput(badOnce));
+    const resume = await postStatus(
+      stubEvent({
+        user: { id: 'user-1' },
+        params: { scheduleId: id },
+        request: jsonRequest(`http://localhost/api/schedules/${id}/status`, 'POST', {
+          status: 'active',
+        }),
+      }),
+    );
+    expect(resume.status).toBe(400);
+
+    expect((await put(id, { recurrence: { kind: 'daily', time: '10:00' } })).status).toBe(400);
+    expect((await put(id, { startDate: '2026-02-28' })).status).toBe(200);
+    expect(scheduleManager.readScheduleForUser(id, 'user-1')?.startDate).toBe('2026-02-28');
+
+    const other = scheduleManager.createSchedule(scheduleInput(badOnce));
+    const deleted = await deleteSchedule(
+      stubEvent({ user: { id: 'user-1' }, params: { scheduleId: other.id } }),
+    );
+    expect(deleted.status).toBe(200);
+  });
+
+  test('POST 400s on an impossible date', async () => {
+    seedUser('user-1');
+    const response = await postSchedule(
+      stubEvent({
+        user: { id: 'user-1' },
+        request: jsonRequest(
+          'http://localhost/api/schedules',
+          'POST',
+          createPayload({ startDate: '2026-02-30' }),
+        ),
+      }),
+    );
+    expect(response.status).toBe(400);
+  });
+});
+
+describe('PUT racing with other changes', () => {
+  const COMMAND_SOURCE = { urls: ['https://example.test/b'], userOptions: [], excludedOptions: [] };
+
+  async function putWhile(change: (id: string) => void) {
+    seedUser('user-1');
+    const { id } = scheduleManager.createSchedule(scheduleInput());
+    getCliOptionsForUrlMock.mockImplementationOnce(async () => {
+      change(id);
+      return [];
+    });
+    const response = await putSchedule(
+      stubEvent({
+        user: { id: 'user-1' },
+        params: { scheduleId: id },
+        request: jsonRequest(`http://localhost/api/schedules/${id}`, 'PUT', {
+          name: 'Edited',
+          commandSource: COMMAND_SOURCE,
+        }),
+      }),
+    );
+    return { response, stored: scheduleManager.readScheduleForUser(id, 'user-1') };
+  }
+
+  test('409s and keeps the new slot when a run claims it, even in the same millisecond', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(SEED_TS);
+    const { response, stored } = await putWhile((id) =>
+      scheduleManager.claimAdvance(id, SEED_TS + 1000, {
+        nextOccurrenceAt: SEED_TS + 5000,
+        lastOccurrenceAt: SEED_TS + 1000,
+        status: 'active',
+      }),
+    );
+    clock.mockRestore();
+
+    expect(response.status).toBe(409);
+    expect(stored).toMatchObject({ name: 'Test schedule', nextOccurrenceAt: SEED_TS + 5000 });
+  });
+
+  test('409s when it gets paused', async () => {
+    const { response, stored } = await putWhile((id) =>
+      scheduleManager.setScheduleStatus(id, 'user-1', { status: 'paused', nextOccurrenceAt: null }),
+    );
+    expect(response.status).toBe(409);
+    expect(stored?.status).toBe('paused');
+  });
+
+  test('404s when it gets deleted', async () => {
+    const { response } = await putWhile((id) =>
+      scheduleManager.deleteScheduleForUser(id, 'user-1'),
+    );
+    expect(response.status).toBe(404);
+  });
+});
+
 describe('GET/PUT/DELETE /api/schedules/[scheduleId]', () => {
   test('GET returns full detail (raw recurrence/timezone/startDate/endDate/misfirePolicy) with both masked surfaces, and 404s for a foreign user', async () => {
     seedUser('user-1');

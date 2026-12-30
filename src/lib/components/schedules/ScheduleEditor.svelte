@@ -27,6 +27,12 @@
     SENSITIVE_MASK,
   } from '$lib/utils/commandOptions';
   import { parseUrls } from '$lib/utils/parseUrls';
+  import {
+    intervalError,
+    isCalendarDate,
+    MAX_INTERVAL_DAYS,
+    MIN_INTERVAL_MINUTES,
+  } from '$lib/utils/scheduleTiming';
   import OptionsManager from '../OptionsManager.svelte';
 
   interface Props {
@@ -54,10 +60,6 @@
   }: Props = $props();
 
   const FORM_ID = 'schedule-editor-form';
-
-  // Mirrors schedules-validation.ts's MIN_INTERVAL_MINUTES; duplicated because
-  // $lib/server modules cannot be imported from client-bundled components.
-  const MIN_INTERVAL_MINUTES = 5;
 
   type IntervalUnit = 'minutes' | 'hours';
 
@@ -109,6 +111,20 @@
   const hasUnavailableOptions = $derived(
     hasRestrictedProhibitedSelection(galleryDlMode, prohibitedOptionIds, selectedOptions),
   );
+  const timingError = $derived.by(() => {
+    if (!isCalendarDate(startDate)) {
+      return 'Start date needs to be a real date.';
+    }
+    if (endDate !== null && !isCalendarDate(endDate)) {
+      return 'End date needs to be a real date, or clear it.';
+    }
+    if (recurrenceKind === 'interval') {
+      return Number.isInteger(intervalEvery)
+        ? intervalError(intervalEvery, intervalUnit)
+        : 'Interval needs to be a whole number.';
+    }
+    return null;
+  });
   const saveDisabled = $derived(
     isSaving ||
       emptyValueOptionIds.size > 0 ||
@@ -116,7 +132,7 @@
       parsedUrls.length === 0 ||
       name.trim().length === 0 ||
       (recurrenceKind === 'weekly' && weekdays.size === 0) ||
-      (recurrenceKind === 'interval' && (!Number.isFinite(intervalEvery) || intervalEvery < 1)),
+      timingError !== null,
   );
 
   function isMaskedValue(value: MaskedOptionValue): value is { sensitive: true; hasValue: true } {
@@ -290,7 +306,7 @@
     const sd = startDate;
     const ed = endDate;
 
-    if (!sd || !tz) {
+    if (timingError !== null || !tz) {
       previewOccurrences = [];
       previewSummary = '';
       return;
@@ -522,7 +538,7 @@
         <Field
           label="Every"
           id="schedule-editor-every"
-          description={`Minimum total interval is ${MIN_INTERVAL_MINUTES} minutes.`}
+          description={`Anywhere from ${MIN_INTERVAL_MINUTES} minutes to ${MAX_INTERVAL_DAYS} days.`}
         >
           {#snippet control({ id })}
             <input
@@ -694,7 +710,14 @@
       {#if timezone}
         <p class="mb-2 text-xs text-muted-foreground">Times shown in {timezone}</p>
       {/if}
-      {#if previewOccurrences.length > 0}
+      {#if timingError}
+        <p
+          class="text-sm text-error"
+          role="alert"
+        >
+          {timingError}
+        </p>
+      {:else if previewOccurrences.length > 0}
         <ul class="space-y-1 text-sm text-muted-foreground">
           {#each previewOccurrences as occurrence (occurrence)}
             <li>{formatOccurrence(occurrence)}</li>

@@ -24,6 +24,16 @@ function zonedMs(y: number, m: number, d: number, h: number, min: number, tz: st
   ).epochMilliseconds;
 }
 
+test.each([undefined, '2027-12-31'])('an absurdly long interval throws (endDate %s)', (endDate) => {
+  const input: RecurrenceInput = {
+    recurrence: { kind: 'interval', time: '00:00', unit: 'hours', every: Number.MAX_SAFE_INTEGER },
+    timezone: 'UTC',
+    startDate: '2026-01-01',
+    endDate,
+  };
+  expect(() => computeNextOccurrence(input, Date.UTC(2026, 0, 2))).toThrow(RangeError);
+});
+
 describe('once', () => {
   test('returns the single occurrence only when strictly after afterMs', () => {
     const input: RecurrenceInput = {

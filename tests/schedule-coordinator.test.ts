@@ -734,6 +734,33 @@ describe('claim safety', () => {
   });
 });
 
+describe('stored schedules with impossible timing', () => {
+  test.each<[string, Partial<CreateScheduleInput>]>([
+    ['start date', { startDate: '2026-02-30' }],
+    ['end date', { endDate: '2026-02-30' }],
+    [
+      'interval',
+      {
+        recurrence: {
+          kind: 'interval',
+          time: '09:00',
+          unit: 'hours',
+          every: Number.MAX_SAFE_INTEGER,
+        },
+      },
+    ],
+  ])('a bad %s is skipped and the rest still run', async (_label, bad) => {
+    const broken = makeSchedule({ name: 'Broken', ...bad });
+    const healthy = makeSchedule({ name: 'Healthy' });
+    fakeNow = slot(1) + 1000;
+
+    await createTestScheduler().runScanOnce();
+
+    expect(readRuns().map((run) => run.scheduleId)).toEqual([healthy.id]);
+    expect(scheduleManager.readScheduleForUser(broken.id, USER_ID)?.nextOccurrenceAt).toBe(slot(1));
+  });
+});
+
 describe('start()', () => {
   function seedStaleDispatchingRun(scheduleId: string): string {
     const run = scheduleRunManager.createRun({

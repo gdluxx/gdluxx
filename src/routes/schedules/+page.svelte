@@ -253,7 +253,10 @@
     }
   }
 
+  let historyRequestId = 0;
+
   async function openHistory(schedule: ScheduleSummary): Promise<void> {
+    const requestId = ++historyRequestId;
     historySchedule = schedule;
     showHistoryModal = true;
     historyLoading = true;
@@ -261,20 +264,30 @@
     try {
       const response = await fetch(`/api/schedules/${schedule.id}/runs?limit=25&offset=0`);
       const payload = await response.json();
+      if (requestId !== historyRequestId) {
+        return;
+      }
       if (payload.success && payload.data) {
         historyRuns = payload.data.runs as ScheduleRunItem[];
+      } else {
+        toastStore.error('Load failed', payload.error ?? 'Failed to load run history');
       }
     } catch (err) {
-      toastStore.error(
-        'Load failed',
-        err instanceof Error ? err.message : 'Failed to load run history',
-      );
+      if (requestId === historyRequestId) {
+        toastStore.error(
+          'Load failed',
+          err instanceof Error ? err.message : 'Failed to load run history',
+        );
+      }
     } finally {
-      historyLoading = false;
+      if (requestId === historyRequestId) {
+        historyLoading = false;
+      }
     }
   }
 
   function closeHistory(): void {
+    historyRequestId++;
     showHistoryModal = false;
     historySchedule = null;
     historyRuns = [];

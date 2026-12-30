@@ -21,7 +21,6 @@ import {
   MAX_SCHEDULE_URLS,
   MAX_SCHEDULE_NAME_LENGTH,
   MAX_SCHEDULES_PER_USER,
-  MIN_INTERVAL_MINUTES,
   recurrenceSchema,
   scheduleCreateSchema,
   scheduleUpdateSchema,
@@ -31,6 +30,7 @@ import {
   scheduleNotificationsDeleteSchema,
 } from '../src/lib/server/validation/schedules-validation';
 import { PROHIBITED_OPTION_IDS } from '../src/lib/server/validation/exec-policy';
+import { MIN_INTERVAL_MINUTES } from '../src/lib/utils/scheduleTiming';
 
 const ORIGINAL_GALLERY_DL_MODE = process.env.GDLUXX_GDL_POLICY;
 
@@ -166,6 +166,42 @@ describe('recurrenceSchema', () => {
       every: 1,
     });
     expect(result.success).toBe(true);
+  });
+});
+
+describe('interval cap', () => {
+  test.each([
+    ['hours', 366 * 24, true],
+    ['hours', 366 * 24 + 1, false],
+    ['minutes', 366 * 24 * 60, true],
+    ['minutes', 366 * 24 * 60 + 1, false],
+    ['hours', Number.MAX_SAFE_INTEGER, false],
+  ])('%s x %i accepted: %s', (unit, every, accepted) => {
+    const result = recurrenceSchema.safeParse({ kind: 'interval', time: '09:00', unit, every });
+    expect(result.success).toBe(accepted);
+  });
+});
+
+describe('calendar dates', () => {
+  test.each([
+    ['2026-02-28', true],
+    ['2026-02-29', false],
+    ['2026-02-30', false],
+    ['2028-02-29', true],
+    ['2100-02-29', false],
+    ['2026-04-31', false],
+    ['2026-13-01', false],
+    ['2026-00-10', false],
+    ['2026-1-1', false],
+    ['', false],
+  ])('%s accepted: %s', (date, accepted) => {
+    const timing = { recurrence: { kind: 'daily', time: '09:00' }, timezone: 'UTC' };
+    expect(scheduleCreateSchema.safeParse(baseCreatePayload({ startDate: date })).success).toBe(
+      accepted,
+    );
+    expect(scheduleUpdateSchema.safeParse({ startDate: date }).success).toBe(accepted);
+    expect(scheduleUpdateSchema.safeParse({ endDate: date }).success).toBe(accepted);
+    expect(schedulePreviewSchema.safeParse({ ...timing, startDate: date }).success).toBe(accepted);
   });
 });
 

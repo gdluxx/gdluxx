@@ -83,15 +83,23 @@ export const POST: RequestHandler = async ({ request, params, locals }) => {
       return createApiResponse(toScheduleDetail(updated));
     }
 
-    const nextOccurrenceAt = computeNextOccurrence(
-      {
-        recurrence: schedule.recurrence,
-        timezone: schedule.timezone,
-        startDate: schedule.startDate,
-        endDate: schedule.endDate ?? undefined,
-      },
-      Date.now(),
-    );
+    let nextOccurrenceAt: number | null;
+    try {
+      nextOccurrenceAt = computeNextOccurrence(
+        {
+          recurrence: schedule.recurrence,
+          timezone: schedule.timezone,
+          startDate: schedule.startDate,
+          endDate: schedule.endDate ?? undefined,
+        },
+        Date.now(),
+      );
+    } catch {
+      return createApiError(
+        'This schedule has a date or interval that does not work. Edit it to fix the timing.',
+        400,
+      );
+    }
 
     if (nextOccurrenceAt === null && schedule.status === 'completed') {
       return createApiResponse(toScheduleDetail(schedule));

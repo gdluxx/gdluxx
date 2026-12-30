@@ -53,6 +53,7 @@ export interface RecurrenceInput {
   endDate?: string;
 }
 
+const MAX_DATE_MS = 8.64e15;
 const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 
 function parseTime(time: string): { hour: number; minute: number } {
@@ -112,6 +113,9 @@ function nextInterval(
     timezone,
   );
   const stepMs = recurrence.every * (recurrence.unit === 'minutes' ? 60_000 : 3_600_000);
+  if (afterMs + stepMs > MAX_DATE_MS) {
+    throw new RangeError('Interval is too long to schedule');
+  }
   if (afterMs < start) {
     return start;
   }

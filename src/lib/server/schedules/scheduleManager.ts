@@ -111,6 +111,8 @@ export interface UpdateScheduleFields {
   status?: ScheduleStatus;
 }
 
+export type ScheduleRevision = Pick<Schedule, 'updatedAt' | 'status' | 'nextOccurrenceAt'>;
+
 export interface ClaimAdvanceFields {
   nextOccurrenceAt: number | null;
   lastOccurrenceAt: number;
@@ -279,6 +281,7 @@ export function updateSchedule(
   id: string,
   userId: string,
   fields: UpdateScheduleFields,
+  expected?: ScheduleRevision,
 ): Schedule | null {
   const sets: string[] = [];
   const params: Array<string | number | null> = [];
@@ -336,8 +339,14 @@ export function updateSchedule(
   params.push(getCurrentTimestamp());
   params.push(id, userId);
 
+  let where = 'id = ? AND userId = ?';
+  if (expected) {
+    where += ' AND updatedAt = ? AND status = ? AND nextOccurrenceAt IS ?';
+    params.push(expected.updatedAt, expected.status, expected.nextOccurrenceAt);
+  }
+
   try {
-    const stmt = db.prepare(`UPDATE schedules SET ${sets.join(', ')} WHERE id = ? AND userId = ?`);
+    const stmt = db.prepare(`UPDATE schedules SET ${sets.join(', ')} WHERE ${where}`);
     const result = stmt.run(...params);
     if (result.changes === 0) {
       return null;

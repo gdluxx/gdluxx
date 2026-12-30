@@ -16,7 +16,11 @@ import {
   MAX_SCHEDULES_PER_USER,
   MAX_SCHEDULE_URLS,
 } from '$lib/server/validation/schedules-validation';
-import { createSchedule, readSchedulesForUser } from '$lib/server/schedules/scheduleManager';
+import {
+  createSchedule,
+  readSchedulesForUser,
+  type Schedule,
+} from '$lib/server/schedules/scheduleManager';
 import { readLatestRunOutcomes } from '$lib/server/schedules/scheduleRunManager';
 import { computeNextOccurrence, describeRecurrence } from '$lib/server/schedules/recurrence';
 import {
@@ -24,6 +28,17 @@ import {
   maskSensitiveOptionPairs,
 } from '$lib/server/schedules/snapshotService';
 import { userSettingsManager } from '$lib/server/userSettingsManager';
+
+function summarizeTiming(schedule: Schedule, now: number) {
+  try {
+    const recurrenceSummary = describeRecurrence(schedule.recurrence, schedule.startDate);
+    // Old rows can describe just fine and still blow up here
+    computeNextOccurrence({ ...schedule, endDate: schedule.endDate ?? undefined }, now);
+    return { recurrenceSummary, nextOccurrenceAt: schedule.nextOccurrenceAt, invalid: false };
+  } catch {
+    return { recurrenceSummary: 'Invalid timing', nextOccurrenceAt: null, invalid: true };
+  }
+}
 
 export const GET: RequestHandler = async ({ locals }) => {
   try {
@@ -35,13 +50,13 @@ export const GET: RequestHandler = async ({ locals }) => {
     const schedules = readSchedulesForUser(user.id);
     const latestRuns = readLatestRunOutcomes(schedules.map((schedule) => schedule.id));
 
+    const now = Date.now();
     const data = schedules.map((schedule) => ({
       id: schedule.id,
       name: schedule.name,
       status: schedule.status,
-      recurrenceSummary: describeRecurrence(schedule.recurrence, schedule.startDate),
       timezone: schedule.timezone,
-      nextOccurrenceAt: schedule.nextOccurrenceAt,
+      ...summarizeTiming(schedule, now),
       lastOccurrenceAt: schedule.lastOccurrenceAt,
       latestRun: latestRuns.get(schedule.id) ?? null,
     }));

@@ -38,6 +38,7 @@ export interface ScheduleSummary {
   name: string;
   status: ScheduleStatus;
   recurrenceSummary: string;
+  invalid: boolean;
   timezone: string;
   nextOccurrenceAt: number | null;
   lastOccurrenceAt: number | null;

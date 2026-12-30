@@ -83,12 +83,17 @@
   });
 
   async function handleAcknowledge(notification: ScheduleNotificationItem): Promise<void> {
-    await scheduleNotificationStore.acknowledge(notification.id);
+    if (!(await scheduleNotificationStore.acknowledge(notification.id))) {
+      toastStore.error('Acknowledge failed', 'Could not acknowledge the notification');
+    }
   }
 
   async function handleDelete(notification: ScheduleNotificationItem): Promise<void> {
-    await scheduleNotificationStore.remove([notification.id]);
-    toastStore.success('Success', 'Notification deleted');
+    if (await scheduleNotificationStore.remove([notification.id])) {
+      toastStore.success('Success', 'Notification deleted');
+    } else {
+      toastStore.error('Delete failed', 'Could not delete the notification');
+    }
   }
 
   function openClearConfirm(): void {
@@ -100,8 +105,11 @@
   }
 
   async function confirmClear(): Promise<void> {
-    await scheduleNotificationStore.clearAcknowledged();
-    toastStore.success('Success', 'Acknowledged notifications cleared');
+    if (await scheduleNotificationStore.clearAcknowledged()) {
+      toastStore.success('Success', 'Acknowledged notifications cleared');
+    } else {
+      toastStore.error('Clear failed', 'Could not clear acknowledged notifications');
+    }
     showClearConfirm = false;
   }
 
@@ -141,7 +149,10 @@
         }
         // The route only acknowledges the notification when the outcome is
         // 'launched'; refetch to reflect that server-side state change.
-        await scheduleNotificationStore.loadList({ limit: 100 });
+        await Promise.all([
+          scheduleNotificationStore.loadList({ limit: 100 }),
+          scheduleNotificationStore.loadSummary(),
+        ]);
       } else {
         toastStore.error('Run failed', payload.error ?? 'Failed to run schedule');
       }

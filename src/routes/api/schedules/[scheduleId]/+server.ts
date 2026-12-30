@@ -12,6 +12,7 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { createApiResponse, createApiError, handleApiError } from '$lib/server/api-utils';
 import { parseJson } from '$lib/server/validation/zod';
 import {
+  schedulePreviewSchema,
   scheduleUpdateSchema,
   MAX_SCHEDULE_URLS,
 } from '$lib/server/validation/schedules-validation';
@@ -165,24 +166,38 @@ export const PUT: RequestHandler = async ({ request, params, locals }) => {
       incoming.startDate !== undefined ||
       incoming.endDate !== undefined;
 
+    const effectiveTiming = {
+      recurrence: effectiveRecurrence,
+      timezone: incoming.timezone ?? stored.timezone,
+      startDate: effectiveStartDate,
+      endDate: effectiveEndDate ?? undefined,
+    };
+    if (timingTouched) {
+      const timingCheck = schedulePreviewSchema.safeParse(effectiveTiming);
+      if (!timingCheck.success) {
+        return createApiError(
+          timingCheck.error.issues[0]?.message ?? 'Invalid schedule timing.',
+          400,
+        );
+      }
+    }
+
     // Paused schedules keep nextOccurrenceAt NULL until an explicit resume;
     // recomputing here would violate that deferred-to-resume contract.
     if (timingTouched && stored.status !== 'paused') {
-      const nextOccurrenceAt = computeNextOccurrence(
-        {
-          recurrence: effectiveRecurrence,
-          timezone: incoming.timezone ?? stored.timezone,
-          startDate: effectiveStartDate,
-          endDate: effectiveEndDate ?? undefined,
-        },
-        Date.now(),
-      );
+      const nextOccurrenceAt = computeNextOccurrence(effectiveTiming, Date.now());
       fields.nextOccurrenceAt = nextOccurrenceAt;
       fields.status = nextOccurrenceAt === null ? 'completed' : 'active';
     }
 
-    const updated = updateSchedule(scheduleId, user.id, fields);
+    const updated = updateSchedule(scheduleId, user.id, fields, stored);
     if (!updated) {
+      if (readScheduleForUser(scheduleId, user.id)) {
+        return createApiError(
+          'This schedule changed while you were saving. Check it over and save again.',
+          409,
+        );
+      }
       return createApiError('Not found', 404);
     }
 

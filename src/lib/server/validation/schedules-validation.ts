@@ -17,21 +17,22 @@ import {
   validOptions,
 } from '$lib/server/validation/option-validation';
 import { isProhibitedOptionId } from '$lib/server/validation/exec-policy';
+import { intervalError, isCalendarDate } from '$lib/utils/scheduleTiming';
 
 export const MAX_SCHEDULE_NAME_LENGTH = 100;
 export const MAX_SCHEDULES_PER_USER = 100;
 export const MAX_SCHEDULE_URLS = 100;
-export const MIN_INTERVAL_MINUTES = 5;
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
 const MAX_NOTIFICATION_DELETE_IDS = 500;
 
 const URL_PATTERN = /^https?:\/\/.+/;
-const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-const dateStringSchema = z.string().regex(DATE_PATTERN, 'Expected date in YYYY-MM-DD format.');
+const dateStringSchema = z
+  .string()
+  .refine(isCalendarDate, { message: 'Expected a real date in YYYY-MM-DD format.' });
 const timeSchema = z.string().regex(TIME_PATTERN, 'Expected time in HH:mm (24h) format.');
 
 function isValidTimeZone(timezone: string): boolean {
@@ -77,13 +78,9 @@ const recurrenceUnionSchema = z.discriminatedUnion('kind', [
 
 export const recurrenceSchema = recurrenceUnionSchema.superRefine((value, ctx) => {
   if (value.kind === 'interval') {
-    const totalMinutes = value.unit === 'minutes' ? value.every : value.every * 60;
-    if (totalMinutes < MIN_INTERVAL_MINUTES) {
-      ctx.addIssue({
-        code: 'custom',
-        message: `Interval must total at least ${MIN_INTERVAL_MINUTES} minutes.`,
-        path: ['every'],
-      });
+    const message = intervalError(value.every, value.unit);
+    if (message !== null) {
+      ctx.addIssue({ code: 'custom', message, path: ['every'] });
     }
   }
 });

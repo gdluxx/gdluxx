@@ -249,7 +249,11 @@
       <div
         class="flex flex-col gap-1 @2xl:grid @2xl:grid-cols-[minmax(0,1fr)_14rem_14rem] @2xl:items-baseline @2xl:gap-4"
       >
-        <p class="text-sm text-foreground">{schedule.recurrenceSummary}</p>
+        {#if schedule.invalid}
+          <p class="text-sm text-error">Bad date or interval, edit this schedule to fix it</p>
+        {:else}
+          <p class="text-sm text-foreground">{schedule.recurrenceSummary}</p>
+        {/if}
         {@render nextRunCell()}
         {@render lastRunCell()}
       </div>

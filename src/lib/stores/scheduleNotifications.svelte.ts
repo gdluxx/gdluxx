@@ -77,9 +77,9 @@ async function loadList(params: Partial<ListParams> = {}): Promise<void> {
   }
 }
 
-async function acknowledge(id: string): Promise<void> {
+async function acknowledge(id: string): Promise<boolean> {
   if (!browser) {
-    return;
+    return false;
   }
   try {
     const response = await fetch(`/api/schedule-notifications/${id}/acknowledge`, {
@@ -93,16 +93,18 @@ async function acknowledge(id: string): Promise<void> {
         notifications[index] = updated;
       }
     }
+    return payload.success === true;
   } catch (error) {
     logger.error(`Failed to acknowledge notification ${id}:`, error);
+    return false;
   } finally {
     await loadSummary();
   }
 }
 
-async function remove(ids: string[]): Promise<void> {
+async function remove(ids: string[]): Promise<boolean> {
   if (!browser || ids.length === 0) {
-    return;
+    return false;
   }
   try {
     const response = await fetch('/api/schedule-notifications', {
@@ -115,16 +117,18 @@ async function remove(ids: string[]): Promise<void> {
       const idSet = new Set(ids);
       notifications = notifications.filter((n) => !idSet.has(n.id));
     }
+    return payload.success === true;
   } catch (error) {
     logger.error('Failed to delete notifications:', error);
+    return false;
   } finally {
     await loadSummary();
   }
 }
 
-async function clearAcknowledged(): Promise<void> {
+async function clearAcknowledged(): Promise<boolean> {
   if (!browser) {
-    return;
+    return false;
   }
   try {
     const response = await fetch('/api/schedule-notifications', {
@@ -136,8 +140,10 @@ async function clearAcknowledged(): Promise<void> {
     if (payload.success) {
       notifications = notifications.filter((n) => n.acknowledgedAt === null);
     }
+    return payload.success === true;
   } catch (error) {
     logger.error('Failed to clear acknowledged notifications:', error);
+    return false;
   } finally {
     await loadSummary();
   }
