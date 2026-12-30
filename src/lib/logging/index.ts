@@ -11,3 +11,4 @@
 export * from './types';
 export * from './validation-constants';
 export * from './serverLoggingValidation';
+export * from './clientLogValidation';

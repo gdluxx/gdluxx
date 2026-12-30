@@ -10,6 +10,7 @@
 
 import type { ClientLogConfig } from '$lib/client/config/logger-config';
 import { DEFAULT_CLIENT_CONFIG } from '$lib/client/config/logger-config';
+import { CLIENT_LOG_LIMITS } from '$lib/logging/validation-constants';
 import { browser } from '$app/environment';
 
 interface LogEntry {
@@ -27,6 +28,11 @@ const LOG_LEVELS = {
   warn: 2,
   error: 3,
 };
+
+// Errors turn into {} in JSON.
+function toSendable(arg: unknown): unknown {
+  return arg instanceof Error ? { name: arg.name, message: arg.message, stack: arg.stack } : arg;
+}
 
 class ClientLogger {
   private config: ClientLogConfig;
@@ -80,17 +86,17 @@ class ClientLogger {
     const entry: LogEntry = {
       timestamp: new Date().toISOString(),
       level,
-      message,
-      args,
+      message: String(message).slice(0, CLIENT_LOG_LIMITS.MESSAGE_LENGTH),
+      args: args.slice(0, CLIENT_LOG_LIMITS.ARGS).map(toSendable),
     };
 
     if (browser) {
       if (this.config.includeUrl) {
-        entry.url = window.location.href;
+        entry.url = window.location.href.slice(0, CLIENT_LOG_LIMITS.URL_LENGTH);
       }
 
       if (this.config.includeUserAgent) {
-        entry.userAgent = navigator.userAgent;
+        entry.userAgent = navigator.userAgent.slice(0, CLIENT_LOG_LIMITS.USER_AGENT_LENGTH);
       }
     }
 
@@ -125,7 +131,7 @@ class ClientLogger {
       return;
     }
 
-    const logsToSend = [...this.buffer];
+    const logsToSend = this.buffer.slice(-CLIENT_LOG_LIMITS.ENTRIES);
     this.buffer = [];
 
     try {

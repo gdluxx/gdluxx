@@ -16,7 +16,6 @@ import { LOG_FILE_PATTERN } from '../src/lib/logging';
 // out the same way tests/config-utils.test.ts does.
 vi.mock('../src/lib/server/logger', () => ({
   serverLogger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() },
-  sanitizeMessage: (message: string) => message,
 }));
 
 const { extractTailLines, selectNewestLogFile } = await import('../src/lib/server/logTail');

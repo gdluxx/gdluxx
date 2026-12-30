@@ -12,52 +12,26 @@ import { json } from '@sveltejs/kit';
 import { serverLogger } from '$lib/server/logger';
 import type { RequestHandler } from './$types';
 import { requireUser } from '$lib/server/auth/requireUser';
-
-interface ClientLogEntry {
-  timestamp: string;
-  level: string;
-  message: string;
-  args: unknown[];
-  url?: string;
-  userAgent?: string;
-}
+import { parseJson } from '$lib/server/validation/zod';
+import { clientLogsSchema } from '$lib/logging';
 
 export const POST: RequestHandler = async ({ request, locals }) => {
   requireUser(locals);
   try {
-    const { logs } = await request.json();
-
-    if (!Array.isArray(logs)) {
-      return json({ error: 'Invalid logs format' }, { status: 400 });
+    const parsed = await parseJson(request, clientLogsSchema);
+    if ('errorResponse' in parsed) {
+      return parsed.errorResponse;
     }
 
-    // Log each client log entry to server logger
-    logs.forEach((entry: ClientLogEntry) => {
-      const message = `[CLIENT] ${entry.message}`;
-      const metadata = {
+    const { logs } = parsed.data;
+    for (const entry of logs) {
+      serverLogger[entry.level](`[CLIENT] ${entry.message}`, {
         clientTimestamp: entry.timestamp,
         url: entry.url,
         userAgent: entry.userAgent,
-        args: entry.args,
-      };
-
-      switch (entry.level.toLowerCase()) {
-        case 'debug':
-          serverLogger.debug(message, metadata);
-          break;
-        case 'info':
-          serverLogger.info(message, metadata);
-          break;
-        case 'warn':
-          serverLogger.warn(message, metadata);
-          break;
-        case 'error':
-          serverLogger.error(message, metadata);
-          break;
-        default:
-          serverLogger.info(message, metadata);
-      }
-    });
+        clientArgs: entry.args,
+      });
+    }
 
     return json({ success: true, processed: logs.length });
   } catch (error) {

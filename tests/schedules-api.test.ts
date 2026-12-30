@@ -537,6 +537,7 @@ describe('GET/PUT/DELETE /api/schedules/[scheduleId]', () => {
           urls: ['https://example.test/a'],
           userOptions: [
             ['password', 'orig-secret'],
+            ['proxy', 'http://me:orig-proxy@host:80'],
             ['filename', 'old-value'],
             ['quiet', true],
           ],
@@ -554,6 +555,7 @@ describe('GET/PUT/DELETE /api/schedules/[scheduleId]', () => {
             urls: ['https://example.test/a'],
             userOptions: [
               ['password', { keep: true }],
+              ['proxy', { keep: true }],
               ['filename', 'new-value'],
             ],
             excludedOptions: [],
@@ -565,12 +567,14 @@ describe('GET/PUT/DELETE /api/schedules/[scheduleId]', () => {
     const envelope = await readEnvelope<{ commandSource: { userOptions: unknown[] } }>(response);
     expect(envelope.data?.commandSource.userOptions).toEqual([
       ['password', { sensitive: true, hasValue: true }],
+      ['proxy', { sensitive: true, hasValue: true }],
       ['filename', 'new-value'],
     ]);
 
     const raw = scheduleManager.readScheduleForUser(schedule.id, 'user-1');
     expect(raw?.commandSource.userOptions).toEqual([
       ['password', 'orig-secret'],
+      ['proxy', 'http://me:orig-proxy@host:80'],
       ['filename', 'new-value'],
     ]);
   });

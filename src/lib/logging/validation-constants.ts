@@ -49,4 +49,13 @@ export const LOG_VALIDATION = {
   },
 } as const;
 
+export const CLIENT_LOG_LIMITS = {
+  ENTRIES: 1000,
+  ARGS: 50,
+  MESSAGE_LENGTH: 10_000,
+  URL_LENGTH: 4096,
+  USER_AGENT_LENGTH: 1024,
+  TIMESTAMP_LENGTH: 64,
+} as const;
+
 export const LOG_FILE_PATTERN = /^gdluxx-\d{4}-\d{2}-\d{2}\.log(?:\.\d+)?$/;

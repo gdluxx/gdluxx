@@ -277,6 +277,7 @@ describe('option value redaction', () => {
 
     expect(optionValidation.redactedValueCommands).toContain('--exec');
     expect(optionValidation.redactedValueCommands).toContain('--exec-after');
+    expect(optionValidation.redactedValueCommands).toContain('--proxy');
     for (const command of optionValidation.redactedValueCommands) {
       const redacted = optionValidation.redactSensitiveArgs([command, sentinel]);
       expect(redacted).toEqual([command, '[REDACTED]']);

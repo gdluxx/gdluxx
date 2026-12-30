@@ -132,7 +132,8 @@
         "description": "Use the specified proxy",
         "type": "string",
         "placeholder": "e.g. http://user:pass@host:port",
-        "defaultValue": ""
+        "defaultValue": "",
+        "sensitive": true
       },
       {
         "id": "no-check",

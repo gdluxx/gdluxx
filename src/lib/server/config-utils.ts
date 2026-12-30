@@ -204,7 +204,7 @@ export function transformPath(originalPath: string, config?: KeyPathConfig): str
       if (value === downloadRoot || value.startsWith(`${downloadRoot}/`)) {
         return false;
       }
-    } else if (value.startsWith('/app/data')) {
+    } else if (value === '/app/data' || value.startsWith('/app/data/')) {
       // Skip if already using `/app/data`
       return false;
     }

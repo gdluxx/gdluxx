@@ -11,7 +11,8 @@
 import { constants } from 'node:fs';
 import { open, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { serverLogger as logger, sanitizeMessage } from './logger';
+import { serverLogger as logger } from './logger';
+import { redactText } from './logRedaction';
 import {
   LOG_FILE_PATTERN,
   validateLogDirectory,
@@ -212,7 +213,7 @@ export async function readLogTail(config: ServerLoggingConfig): Promise<LogTailR
       const lines = rawLines.map((line) => {
         // The file transport writes JSON that was sanitized on the way in, but
         // the file may predate a pattern change,redact again on the way out.
-        const sanitized = sanitizeMessage(line);
+        const sanitized = redactText(line);
         if (sanitized.length > MAX_LINE_LENGTH) {
           clipped = true;
           return `${sanitized.slice(0, MAX_LINE_LENGTH)}…`;
