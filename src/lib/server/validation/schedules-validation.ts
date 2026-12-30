@@ -11,7 +11,11 @@
 import { z } from 'zod';
 import type { Recurrence } from '$lib/server/schedules/recurrence';
 import { GALLERY_DL_MODE } from '$lib/server/galleryDlMode';
-import { isOptionValueValidForWrite, validOptions } from '$lib/server/validation/option-validation';
+import {
+  isOptionValueValidForWrite,
+  optionValueSchema,
+  validOptions,
+} from '$lib/server/validation/option-validation';
 import { isProhibitedOptionId } from '$lib/server/validation/exec-policy';
 
 export const MAX_SCHEDULE_NAME_LENGTH = 100;
@@ -92,7 +96,6 @@ type IfEquals<T, U, Y = true, N = never> =
 type RecurrenceParityCheck = IfEquals<RecurrenceSchemaOutput, Recurrence>;
 const _recurrenceParityCheck: RecurrenceParityCheck = true;
 
-const optionValueSchema = z.union([z.string(), z.number(), z.boolean()]);
 const keepSentinelSchema = z.object({ keep: z.literal(true) }).strict();
 
 function isKeepSentinelValue(value: unknown): value is { keep: true } {

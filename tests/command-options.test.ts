@@ -17,6 +17,7 @@ import {
   hasRestrictedProhibitedSelection,
   hasRestrictedProhibitedUserSelection,
   initialOptionValue,
+  isSubmittableOption,
   isValidRangeValue,
 } from '$lib/utils/commandOptions';
 
@@ -292,5 +293,21 @@ describe('option value redaction', () => {
     expect(optionValidation.validateAndBuildCliArgs(new Map([['no-skip', sentinel]]))).toEqual([]);
     expect(loggerWarnMock).toHaveBeenCalledWith('Invalid value for option no-skip');
     expect(JSON.stringify(loggerWarnMock.mock.calls)).not.toContain(sentinel);
+  });
+});
+
+describe('isSubmittableOption', () => {
+  test.each([
+    ['unknown rule option', 'retired-option', 'x', false],
+    ['empty rule value', 'username', '', false],
+    ['mistyped rule flag', 'simulate', 'true', false],
+    ['good rule option', 'username', 'someone', true],
+    ['good rule flag', 'simulate', true, true],
+  ])('%s', (_name, id, value, expected) => {
+    expect(isSubmittableOption(id, { value, source: 'site-config' })).toBe(expected);
+  });
+
+  test('never hides what the user picked', () => {
+    expect(isSubmittableOption('retired-option', { value: 'x', source: 'user' })).toBe(true);
   });
 });

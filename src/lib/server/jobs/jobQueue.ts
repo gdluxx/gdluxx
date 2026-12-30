@@ -31,6 +31,18 @@ function runningHosts(rawPayload: string | null, policy: GalleryDlMode): string[
   return parsed.ok ? queuedExecutionHosts(parsed.payload) : [];
 }
 
+export function forgetIdleHosts(
+  lastStartByHost: Map<string, number>,
+  delayMs: number,
+  now: number,
+): void {
+  for (const [host, lastStart] of lastStartByHost) {
+    if (now - lastStart >= delayMs) {
+      lastStartByHost.delete(host);
+    }
+  }
+}
+
 export function createJobQueue(config: JobQueueConfig, policy: GalleryDlMode) {
   let handlers: JobQueueHandlers | undefined;
   let ready = false;
@@ -92,12 +104,14 @@ export function createJobQueue(config: JobQueueConfig, policy: GalleryDlMode) {
    * status right after queueing it.
    */
   async function drainOnce(activeHandlers: JobQueueHandlers): Promise<boolean> {
+    const now = Date.now();
+    forgetIdleHosts(lastStartByHost, config.sameHostDelayMs, now);
+
     const running = readRunningPayloads().map((job) => runningHosts(job.queuePayload, policy));
     if (running.length >= config.maxConcurrent) {
       return false;
     }
 
-    const now = Date.now();
     let earliestWaitMs: number | null = null;
     for (const job of readWaitingJobs()) {
       const parsed = parseQueuedExecution(job.queuePayload, policy);

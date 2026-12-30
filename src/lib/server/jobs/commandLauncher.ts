@@ -51,8 +51,9 @@ export async function launchUrls(req: LaunchRequest): Promise<LaunchResult[]> {
   await assertConfigFileSafeForExecution();
 
   const excluded = new Set(req.excludedOptions);
-  const results: LaunchResult[] = [];
+  const prepared: Array<{ url: string; cliArgs: string[] }> = [];
 
+  // Bad options on any URL throw here, before the first job starts
   for (const url of req.urls) {
     const siteOptions = (await req.resolveSiteOptions(url)).filter(
       ([optionId]) => !excluded.has(optionId),
@@ -63,7 +64,11 @@ export async function launchUrls(req: LaunchRequest): Promise<LaunchResult[]> {
       mergedArgs.set(optionId, value);
     }
 
-    const cliArgs = validateAndBuildCliArgs(mergedArgs);
+    prepared.push({ url, cliArgs: validateAndBuildCliArgs(mergedArgs) });
+  }
+
+  const results: LaunchResult[] = [];
+  for (const { url, cliArgs } of prepared) {
     const executed = await executeGalleryDlCommand(url, cliArgs, req.source);
 
     const result: LaunchResult =

@@ -25,3 +25,10 @@ export function isUnsupportedUrlExit(exitCode: number): boolean {
     (exitCode & GALLERY_DL_EXIT_BITS.NO_EXTRACTOR) !== 0
   );
 }
+
+const SIGNAL_EXIT_BASE = 128;
+
+// The pty can report exit code 0 for a process that was killed.
+export function resolveExitCode(exitCode: number, signal?: number): number {
+  return signal ? SIGNAL_EXIT_BASE + signal : exitCode || 0;
+}

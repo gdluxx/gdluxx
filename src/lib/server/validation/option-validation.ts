@@ -8,6 +8,7 @@
  * as published by the Free Software Foundation.
  */
 
+import { z } from 'zod';
 import optionsData from '$lib/assets/options.json';
 import type { Option, OptionsData } from '$lib/types/options';
 import { serverLogger as logger } from '$lib/server/logger';
@@ -19,6 +20,8 @@ Object.values(optionsData as OptionsData).forEach((category) => {
     validOptions.set(option.id, option as Option);
   });
 });
+
+export const optionValueSchema = z.union([z.string(), z.number(), z.boolean()]);
 
 export function validateOptionValue(option: Option, value: unknown): string | null {
   if (option.type === 'boolean') {

@@ -18,54 +18,29 @@ import {
   type LaunchResult,
 } from '$lib/server/jobs/commandLauncher';
 import { createApiError, createApiResponse, handleApiError } from '$lib/server/api-utils';
+import { parseJson } from '$lib/server/validation/zod';
+import { jobStartSchema } from '$lib/server/validation/job-start-validation';
 import { requireUser } from '$lib/server/auth/requireUser';
 import {
   ConfigExecutionBlockedError,
   ProhibitedOptionError,
 } from '$lib/server/validation/exec-policy';
 
-const URL_PATTERN = /^https?:\/\/.+/;
-
 export const POST: RequestHandler = async ({ request, locals }) => {
   requireUser(locals);
   try {
-    const requestData = await request.json();
-    const { urls, args, excludedOptions } = requestData ?? {};
-
-    if (!urls || !Array.isArray(urls) || urls.length === 0) {
-      return createApiError('URLs are required and cannot be empty', 400);
+    const parsed = await parseJson(request, jobStartSchema);
+    if ('errorResponse' in parsed) {
+      return parsed.errorResponse;
     }
-
-    const validUrls = urls
-      .map((url: unknown) => (typeof url === 'string' ? url.trim() : ''))
-      .filter((url: string) => url !== '');
-
-    if (validUrls.length === 0) {
-      return createApiError('At least one valid URL is required', 400);
-    }
-
-    if (!validUrls.every((url: string) => URL_PATTERN.test(url))) {
-      return createApiError('All URLs must start with http:// or https://', 400);
-    }
-
-    let receivedArgs: Array<[string, string | number | boolean]> = [];
-    if (args && Array.isArray(args)) {
-      receivedArgs = args;
-    }
-
-    let excludedOptionIds: string[] = [];
-    if (excludedOptions && Array.isArray(excludedOptions)) {
-      excludedOptionIds = excludedOptions.filter(
-        (x: unknown): x is string => typeof x === 'string',
-      );
-    }
+    const { urls, args, excludedOptions } = parsed.data;
 
     let launchResults: LaunchResult[];
     try {
       launchResults = await launchUrls({
-        urls: validUrls,
-        args: receivedArgs,
-        excludedOptions: excludedOptionIds,
+        urls,
+        args,
+        excludedOptions,
         resolveSiteOptions: (url) => siteConfigManager.getCliOptionsForUrl(url),
         source: { kind: 'web' },
       });

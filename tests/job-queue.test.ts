@@ -10,7 +10,11 @@
 
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { resolveJobQueueConfig, type JobQueueConfig } from '../src/lib/server/jobs/jobQueueConfig';
-import { createJobQueue, type JobQueueHandlers } from '../src/lib/server/jobs/jobQueue';
+import {
+  createJobQueue,
+  forgetIdleHosts,
+  type JobQueueHandlers,
+} from '../src/lib/server/jobs/jobQueue';
 import * as queuedExecution from '../src/lib/server/jobs/queuedExecution';
 import type { GalleryDlMode } from '../src/lib/types/gallery-dl-mode';
 
@@ -331,4 +335,15 @@ describe('job queue dispatch', () => {
 
     expect(started).toEqual(['kept', 'next']);
   });
+});
+
+test('hosts are forgotten once their start delay is over', () => {
+  const lastStartByHost = new Map([
+    ['old.test', 1_000],
+    ['recent.test', 5_000],
+  ]);
+
+  forgetIdleHosts(lastStartByHost, 3_000, 6_000);
+
+  expect([...lastStartByHost.keys()]).toEqual(['recent.test']);
 });

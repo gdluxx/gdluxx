@@ -18,7 +18,7 @@ import { GALLERY_DL_MODE } from '$lib/server/galleryDlMode';
 import { PATHS, TERMINAL } from '$lib/server/constants';
 import { redactSensitiveArgs } from '$lib/server/validation/option-validation';
 import { createJobCookieFile, type JobCookieFile } from '$lib/server/cookieFileManager';
-import { isUnsupportedUrlExit } from './galleryDlExit';
+import { isUnsupportedUrlExit, resolveExitCode } from './galleryDlExit';
 import { assertConfigFileSafeForExecution } from './configGuard';
 import { ConfigExecutionBlockedError } from '$lib/server/validation/exec-policy';
 import type { JobSource } from '$lib/types/jobs';
@@ -183,15 +183,24 @@ async function startGalleryDlCommand(
         await cookies?.release();
 
         let handedOff = false;
-        if (isUnsupportedUrlExit(exitCode)) {
+        if (!signal && isUnsupportedUrlExit(exitCode)) {
           if (options?.fallbackUrls?.length) {
             try {
+              const source = await jobManager.getJobSource(jobId);
+              if (!(await jobManager.getJob(jobId))) {
+                return;
+              }
               const fb = await executeGalleryDlBatchCommand(
                 options.fallbackUrls,
                 options.fallbackCliArgs ?? [],
-                await jobManager.getJobSource(jobId),
+                source,
                 { cookieUrl: url },
               );
+              if (fb.jobId && !(await jobManager.getJob(jobId))) {
+                logger.info(`Job ${jobId} was deleted during handoff; dropping job ${fb.jobId}`);
+                await jobManager.deleteJob(fb.jobId);
+                return;
+              }
               if (fb.success && fb.jobId) {
                 handedOff = true;
                 const queued = fb.status === 'waiting';
@@ -219,7 +228,9 @@ async function startGalleryDlCommand(
         }
 
         // A handed-off job can't replay as a retry would queue a second fallback batch.
-        await jobManager.completeJob(jobId, exitCode || 0, { retryable: !handedOff });
+        await jobManager.completeJob(jobId, resolveExitCode(exitCode, signal), {
+          retryable: !handedOff,
+        });
       },
     );
   } catch (error) {
@@ -307,7 +318,7 @@ async function startGalleryDlBatchCommand(
           `Batch process for job ${jobId} exited with code ${exitCode}, signal ${signal}`,
         );
         await cookies?.release();
-        await jobManager.completeJob(jobId, exitCode || 0);
+        await jobManager.completeJob(jobId, resolveExitCode(exitCode, signal));
       },
     );
   } catch (error) {

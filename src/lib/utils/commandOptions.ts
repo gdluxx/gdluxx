@@ -158,6 +158,23 @@ export function getEmptyValueOptions(selected: Map<string, OptionWithSource>): O
   return emptyOptions;
 }
 
+/** False for a site rule option saved with an ID or value the server would refuse. */
+export function isSubmittableOption(
+  optionId: string,
+  { value, source }: OptionWithSource,
+): boolean {
+  if (source !== 'site-config') {
+    return true;
+  }
+  const option = optionsById.get(optionId);
+  if (!option) {
+    return false;
+  }
+  return option.type === 'boolean'
+    ? typeof value === 'boolean'
+    : !isEmptyOptionValue(option, value);
+}
+
 export interface CommandPreview {
   tokens: string[];
   text: string;

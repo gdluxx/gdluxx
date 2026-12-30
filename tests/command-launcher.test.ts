@@ -161,6 +161,21 @@ describe('commandLauncher.launchUrls', () => {
     expect(onLaunched).toHaveBeenNthCalledWith(2, results[1]);
   });
 
+  test('a prohibited option on the last URL starts nothing', async () => {
+    await expect(
+      launchUrls({
+        source: { kind: 'web' },
+        urls: ['https://a.example', 'https://b.example'],
+        args: [],
+        excludedOptions: [],
+        resolveSiteOptions: async (url) =>
+          url === 'https://b.example' ? [['exec', 'echo hi']] : [],
+      }),
+    ).rejects.toThrow();
+
+    expect(executeGalleryDlCommandMock).not.toHaveBeenCalled();
+  });
+
   test('a failed executor call with no error message falls back to a default message', async () => {
     executeGalleryDlCommandMock.mockResolvedValue({ success: false });
 

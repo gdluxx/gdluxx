@@ -35,6 +35,7 @@ import {
   type ListToken,
   type LiveRowChange,
 } from '$lib/utils/jobsListGate';
+import { isSubmittableOption } from '$lib/utils/commandOptions';
 import type { OptionWithSource } from '$lib/types/command-form';
 import { clientLogger as logger } from '$lib/client/logger';
 
@@ -472,10 +473,9 @@ async function startJob(
   }
 
   // Convert OptionWithSource map to key-value for API
-  const optionsArray = Array.from(selectedOptions.entries()).map(([key, data]) => [
-    key,
-    typeof data === 'object' ? data.value : data,
-  ]);
+  const optionsArray = Array.from(selectedOptions.entries())
+    .filter(([key, data]) => isSubmittableOption(key, data))
+    .map(([key, data]) => [key, data.value]);
 
   try {
     const response: Response = await fetch('/api/command/start', {

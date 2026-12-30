@@ -29,6 +29,7 @@ const addOutputMock = vi.fn();
 const completeJobMock = vi.fn();
 const getJobMock = vi.fn();
 const getJobSourceMock = vi.fn();
+const deleteJobMock = vi.fn();
 vi.mock('$lib/server/jobs/jobManager', () => ({
   jobManager: {
     createQueuedJob: (...args: unknown[]) => createQueuedJobMock(...args),
@@ -38,6 +39,7 @@ vi.mock('$lib/server/jobs/jobManager', () => ({
     addOutput: (...args: unknown[]) => addOutputMock(...args),
     completeJob: (...args: unknown[]) => completeJobMock(...args),
     failJob: vi.fn(),
+    deleteJob: (...args: unknown[]) => deleteJobMock(...args),
     getJobSource: (...args: unknown[]) => getJobSourceMock(...args),
   },
 }));
@@ -71,7 +73,8 @@ vi.mock('$lib/server/jobs/configGuard', () => ({
   resetConfigGuardCache: vi.fn(),
 }));
 
-const { executeGalleryDlCommand } = await import('$lib/server/jobs/commandExecutor');
+const { executeGalleryDlBatchCommand, executeGalleryDlCommand } =
+  await import('$lib/server/jobs/commandExecutor');
 
 interface ExitEvent {
   exitCode: number;
@@ -102,6 +105,15 @@ async function startImmediately(_url: string, payload: QueuedExecution): Promise
   const id = `job-${++jobCounter}`;
   await queueHandlers?.start(id, payload, Date.now());
   return id;
+}
+
+function startWithFallback() {
+  return executeGalleryDlCommand(
+    'https://example.com/gallery/123',
+    [],
+    { kind: 'web' },
+    { fallbackUrls: ['https://cdn.example.com/img.jpg'], fallbackCliArgs: [] },
+  );
 }
 
 describe('commandExecutor arming condition (fallback batch trigger)', () => {
@@ -341,5 +353,51 @@ describe('commandExecutor arming condition (fallback batch trigger)', () => {
       'info',
       expect.stringContaining('queued direct-link fallback job batch-waiting'),
     );
+  });
+
+  test('a killed download is reported as a failure, not as exit code 0', async () => {
+    await executeGalleryDlCommand('https://example.com/gallery/123', [], { kind: 'web' });
+    await exitHandlers[0]({ exitCode: 0, signal: 9 });
+
+    expect(completeJobMock).toHaveBeenCalledWith('job-1', 137, { retryable: true });
+  });
+
+  test('a killed batch is reported as a failure, not as exit code 0', async () => {
+    await executeGalleryDlBatchCommand(['https://example.com/a.jpg'], [], { kind: 'web' });
+    await exitHandlers[0]({ exitCode: 0, signal: 9 });
+
+    expect(completeJobMock).toHaveBeenCalledWith('job-1', 137);
+  });
+
+  test('a signal never arms the batch, whatever the exit code says', async () => {
+    await startWithFallback();
+    await exitHandlers[0]({ exitCode: UNSUPPORTED_URL_EXIT, signal: 15 });
+
+    expect(spawnMock).toHaveBeenCalledTimes(1);
+    expect(completeJobMock).toHaveBeenCalledWith('job-1', 143, { retryable: true });
+  });
+
+  test('a job deleted before the handoff queues no fallback', async () => {
+    await startWithFallback();
+    getJobMock.mockResolvedValue(undefined);
+    await exitHandlers[0]({ exitCode: UNSUPPORTED_URL_EXIT });
+
+    expect(createQueuedJobMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('a job deleted during the handoff takes its fallback with it', async () => {
+    await startWithFallback();
+    let deleted = false;
+    getJobMock.mockImplementation(async (id: string) =>
+      deleted && id === 'job-1' ? undefined : { status: 'running' },
+    );
+    createQueuedJobMock.mockImplementation(async () => {
+      deleted = true;
+      return 'job-2';
+    });
+    await exitHandlers[0]({ exitCode: UNSUPPORTED_URL_EXIT });
+
+    expect(deleteJobMock).toHaveBeenCalledWith('job-2');
+    expect(addOutputMock).not.toHaveBeenCalledWith('job-2', expect.anything(), expect.anything());
   });
 });

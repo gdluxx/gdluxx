@@ -81,25 +81,51 @@ export class RetryJobError extends Error {
   }
 }
 
+interface JobCompletion {
+  status: JobStatus;
+  endTime: number;
+  exitCode: number;
+  retryable: boolean;
+}
+
+const COMPLETION_RETRY_MS = 10_000;
+// Only the start of a line matters for counting
+const MAX_PARTIAL_LINE_LENGTH = 1024;
+
 class JobManager {
   private jobs = new Map<string, Job>();
   private readonly MAX_OUTPUT_LINES: number = 10000;
   private readonly initializationPromise: Promise<void>;
+  // Finished jobs stay 'running' everywhere until their row is really updated
+  private readonly unsavedCompletions = new Map<Job, JobCompletion>();
+  private completionRetryTimer?: ReturnType<typeof setTimeout>;
+  private readonly partialLines = new WeakMap<Job, string>();
 
   private parseGalleryDlOutput(data: string, job: Job): void {
-    const lines: string[] = data.split('\n');
+    // gallery-dl uses \r to draw the finished line over the one in progress
+    const lines = ((this.partialLines.get(job) ?? '') + data).split(/[\r\n]/);
+    this.partialLines.set(job, (lines.pop() ?? '').slice(0, MAX_PARTIAL_LINE_LENGTH));
 
     for (const line of lines) {
-      // Remove ANSI escape codes
-      // eslint-disable-next-line no-control-regex
-      const cleanLine = line.replace(/\x1b\[[0-9;]*m/g, '').trim();
+      this.countOutputLine(line, job);
+    }
+  }
 
-      if (cleanLine.startsWith('✔ ')) {
-        job.downloadCount++;
-      }
-      if (cleanLine.startsWith('# ')) {
-        job.skipCount++;
-      }
+  private flushPartialLine(job: Job): void {
+    this.countOutputLine(this.partialLines.get(job) ?? '', job);
+    this.partialLines.delete(job);
+  }
+
+  private countOutputLine(line: string, job: Job): void {
+    // Remove ANSI escape codes
+    // eslint-disable-next-line no-control-regex
+    const cleanLine = line.replace(/\x1b\[[0-9;]*m/g, '').trim();
+
+    if (cleanLine.startsWith('✔ ')) {
+      job.downloadCount++;
+    }
+    if (cleanLine.startsWith('# ')) {
+      job.skipCount++;
     }
   }
 
@@ -307,7 +333,8 @@ class JobManager {
   /** Never throws: the queue's failure paths rely on it. */
   async failJob(id: string, message: string, options?: { retryable?: boolean }): Promise<void> {
     await this.initializationPromise;
-    if (!this.jobs.has(id) && !this.hydrateActiveJob(id)) {
+    const job = this.jobs.get(id) ?? this.hydrateActiveJob(id);
+    if (!job || this.unsavedCompletions.has(job)) {
       return;
     }
     await this.addOutput(id, 'error', message);
@@ -400,30 +427,14 @@ class JobManager {
 
       this.parseGalleryDlOutput(data, job);
 
-      try {
-        await dbUpdateJob(id, {
-          downloadCount: job.downloadCount,
-          skipCount: job.skipCount,
-        });
-      } catch (error) {
-        logger.warn(`Failed to update job counts in database for job ${id}:`, error);
-      }
-
       if (job.downloadCount !== previousDownloadCount || job.skipCount !== previousSkipCount) {
-        const encoder = new TextEncoder();
-        const countUpdateData = `event: counts\ndata: ${JSON.stringify({
-          downloadCount: job.downloadCount,
-          skipCount: job.skipCount,
-        })}\n\n`;
-
-        for (const controller of job.subscribers) {
-          try {
-            controller.enqueue(encoder.encode(countUpdateData));
-          } catch (error) {
-            logger.warn(`Error sending count update to subscriber for job ${id}:`, error);
-            job.subscribers.delete(controller);
-          }
+        const counts = { downloadCount: job.downloadCount, skipCount: job.skipCount };
+        try {
+          await dbUpdateJob(id, counts);
+        } catch (error) {
+          logger.warn(`Failed to update job counts in database for job ${id}:`, error);
         }
+        this.broadcast(job, 'counts', counts);
       }
     }
 
@@ -453,59 +464,96 @@ class JobManager {
   ): Promise<void> {
     await this.initializationPromise;
     const job: Job | undefined = this.jobs.get(id);
-    if (job) {
-      job.endTime = Date.now();
-      job.exitCode = exitCode;
-
-      if (exitCode === 0) {
-        if (job.downloadCount > 0) {
-          job.status = 'success';
-        } else {
-          job.status = 'no_action';
-        }
-      } else {
-        job.status = 'error';
-      }
-
-      try {
-        await dbUpdateJob(id, {
-          status: job.status,
-          endTime: job.endTime,
-          exitCode: job.exitCode,
-          downloadCount: job.downloadCount,
-          skipCount: job.skipCount,
-          queuePayload: job.status === 'error' && retryable ? undefined : null,
-        });
-      } catch (error) {
-        logger.warn(`Failed to update job completion in database for job ${id}:`, error);
-      }
-
-      logger.info(`Job ${id} completed with exit code: ${exitCode}, status: ${job.status}`);
-      for (const controller of job.subscribers) {
-        try {
-          const encoder = new TextEncoder();
-          controller.enqueue(
-            encoder.encode(
-              `event: close\ndata: ${JSON.stringify({
-                code: exitCode,
-                status: job.status,
-                downloadCount: job.downloadCount,
-                skipCount: job.skipCount,
-              })}\n\n`,
-            ),
-          );
-          controller.close();
-        } catch (error) {
-          logger.warn(`Error closing subscriber for job ${id}:`, error);
-        }
-      }
-      job.subscribers.clear();
-
-      // The job is fully persisted; evict it from memory. Later reads are
-      // served by the getJob / addSubscriber database fallbacks.
-      this.jobs.delete(id);
-      jobQueue.capacityChanged();
+    if (!job || this.unsavedCompletions.has(job)) {
+      return;
     }
+    job.process = undefined;
+    this.flushPartialLine(job);
+
+    let status: JobStatus = 'error';
+    if (exitCode === 0) {
+      status = job.downloadCount > 0 ? 'success' : 'no_action';
+    }
+    const completion: JobCompletion = { status, endTime: Date.now(), exitCode, retryable };
+    this.unsavedCompletions.set(job, completion);
+
+    if (!(await this.saveCompletion(job, completion))) {
+      if (!(await this.saveCompletion(job, completion))) {
+        this.scheduleCompletionRetry();
+      }
+    }
+  }
+
+  /** Never throws. Returns false when the row could not be updated. */
+  private async saveCompletion(job: Job, completion: JobCompletion): Promise<boolean> {
+    const { status, endTime, exitCode, retryable } = completion;
+    try {
+      await dbUpdateJob(job.id, {
+        status,
+        endTime,
+        exitCode,
+        downloadCount: job.downloadCount,
+        skipCount: job.skipCount,
+        queuePayload: status === 'error' && retryable ? undefined : null,
+      });
+    } catch (error) {
+      logger.warn(`Failed to update job completion in database for job ${job.id}:`, error);
+      return false;
+    }
+
+    this.unsavedCompletions.delete(job);
+    if (this.jobs.get(job.id) === job) {
+      this.finishJob(job, completion);
+    }
+    return true;
+  }
+
+  private scheduleCompletionRetry(): void {
+    if (this.completionRetryTimer) {
+      return;
+    }
+    this.completionRetryTimer = setTimeout(() => {
+      this.completionRetryTimer = undefined;
+      void this.retryUnsavedCompletions();
+    }, COMPLETION_RETRY_MS);
+    this.completionRetryTimer.unref();
+  }
+
+  private async retryUnsavedCompletions(): Promise<void> {
+    for (const [job, completion] of [...this.unsavedCompletions]) {
+      if (this.jobs.get(job.id) !== job) {
+        this.unsavedCompletions.delete(job);
+      } else if (!(await this.saveCompletion(job, completion))) {
+        this.scheduleCompletionRetry();
+      }
+    }
+  }
+
+  private finishJob(job: Job, { status, endTime, exitCode }: JobCompletion): void {
+    job.status = status;
+    job.endTime = endTime;
+    job.exitCode = exitCode;
+
+    logger.info(`Job ${job.id} completed with exit code: ${exitCode}, status: ${status}`);
+    this.broadcast(job, 'close', {
+      code: exitCode,
+      status,
+      downloadCount: job.downloadCount,
+      skipCount: job.skipCount,
+    });
+    for (const controller of job.subscribers) {
+      try {
+        controller.close();
+      } catch (error) {
+        logger.warn(`Error closing subscriber for job ${job.id}:`, error);
+      }
+    }
+    job.subscribers.clear();
+
+    // The job is fully persisted; evict it from memory. Later reads are
+    // served by the getJob / addSubscriber database fallbacks.
+    this.jobs.delete(job.id);
+    jobQueue.capacityChanged();
   }
 
   async addSubscriber(

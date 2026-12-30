@@ -500,11 +500,11 @@ export function readJobOutputs(id: string): JobOutput[] {
         `SELECT type, data, timestamp
          FROM job_outputs
          WHERE jobId = ?
-         ORDER BY timestamp
+         ORDER BY timestamp DESC, id DESC
          LIMIT ?`,
       )
       .all(id, MAX_JOB_OUTPUTS) as Array<{ type: string; data: string; timestamp: number }>;
-    return rows.map((row) => ({
+    return rows.reverse().map((row) => ({
       type: row.type as JobOutput['type'],
       data: row.data,
       timestamp: row.timestamp,
