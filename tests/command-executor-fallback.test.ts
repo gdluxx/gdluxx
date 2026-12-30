@@ -57,8 +57,12 @@ vi.mock('@homebridge/node-pty-prebuilt-multiarch', () => ({
 }));
 
 const getCookieFileForUrlMock = vi.fn();
+const releaseCookiesMock = vi.fn();
 vi.mock('$lib/server/cookieFileManager', () => ({
-  getCookieFileForUrl: (...args: unknown[]) => getCookieFileForUrlMock(...args),
+  createJobCookieFile: async (_jobId: string, url: string) => {
+    const path = await getCookieFileForUrlMock(url);
+    return path ? { path, release: releaseCookiesMock } : null;
+  },
 }));
 
 // Isolate the real executor from any machine-local persisted config.

@@ -10,6 +10,7 @@
 
 /* eslint-disable no-console */
 
+import { createHash } from 'node:crypto';
 import type { Statement } from 'better-sqlite3';
 import { openDatabase } from '$lib/server/database';
 import { MAX_DOMAINS, MAX_TOTAL_BYTES } from '$lib/server/validation/extensionCookies';
@@ -89,6 +90,7 @@ export interface CookieDomainMatch {
   apiKeyId: string;
   domain: string;
   entry: CookieDomainEntry;
+  revision: string;
 }
 
 export class CookieBackupLimitError extends Error {
@@ -274,7 +276,7 @@ export function mergeCookieDomain(
 ): CookieBundle {
   const key = normalizeCookieDomain(domain);
   const domains = { ...getDomains(bundle) };
-  const isNewDomain = !(key in domains);
+  const isNewDomain = !Object.hasOwn(domains, key);
 
   if (isNewDomain && Object.keys(domains).length >= MAX_DOMAINS) {
     throw new CookieBackupLimitError(
@@ -355,7 +357,7 @@ export function deleteCookieBackup(apiKeyId: string, domain?: string): boolean {
   }
 
   const currentDomains = getDomains(existing.bundle);
-  if (!(key in currentDomains)) {
+  if (!Object.hasOwn(currentDomains, key)) {
     return false;
   }
 
@@ -414,6 +416,34 @@ export function cookieDomainMatchesHost(cookieDomain: string, hostname: string):
   return host === domain || host.endsWith(`.${domain}`);
 }
 
+function cookieRevision(apiKeyId: string, domain: string, entry: CookieDomainEntry): string {
+  return createHash('sha256')
+    .update(JSON.stringify([apiKeyId, domain, entry.updatedAt, entry.cookies]))
+    .digest('hex')
+    .slice(0, 32);
+}
+
+/** Revisions of every stored domain, or null when the backups can't be read. */
+export function listCookieRevisions(): Set<string> | null {
+  let rows: CookieBackupRow[];
+  try {
+    rows = getStatements().selectAll.all() as CookieBackupRow[];
+  } catch (error) {
+    console.error('Failed to list cookie backups', error);
+    return null;
+  }
+
+  const revisions = new Set<string>();
+  for (const row of rows) {
+    for (const [domain, entry] of Object.entries(getDomains(parseBundle(row)))) {
+      if (Array.isArray(entry?.cookies)) {
+        revisions.add(cookieRevision(row.api_key_id, domain, entry));
+      }
+    }
+  }
+  return revisions;
+}
+
 export function findCookieDomainForHost(hostname: string): CookieDomainMatch | null {
   const candidates = hostDomainCandidates(hostname);
   if (candidates.length === 0) {
@@ -432,9 +462,15 @@ export function findCookieDomainForHost(hostname: string): CookieDomainMatch | n
 
   for (const candidate of candidates) {
     for (const backup of backups) {
-      const entry = getDomains(backup.bundle)[candidate];
+      const domains = getDomains(backup.bundle);
+      const entry = Object.hasOwn(domains, candidate) ? domains[candidate] : undefined;
       if (entry && Array.isArray(entry.cookies) && entry.cookies.length > 0) {
-        return { apiKeyId: backup.apiKeyId, domain: candidate, entry };
+        return {
+          apiKeyId: backup.apiKeyId,
+          domain: candidate,
+          entry,
+          revision: cookieRevision(backup.apiKeyId, candidate, entry),
+        };
       }
     }
   }
@@ -445,7 +481,7 @@ export function findCookieDomainForHost(hostname: string): CookieDomainMatch | n
   // cookies serves a job on `cdn.example.com`. Narrow the entry to just the
   // cookies that actually apply
   for (const backup of backups) {
-    for (const entry of Object.values(getDomains(backup.bundle))) {
+    for (const [domain, entry] of Object.entries(getDomains(backup.bundle))) {
       const cookies = Array.isArray(entry?.cookies) ? entry.cookies : [];
       const applicable = cookies.filter((cookie) =>
         cookieDomainMatchesHost(cookie.domain, hostname),
@@ -453,8 +489,9 @@ export function findCookieDomainForHost(hostname: string): CookieDomainMatch | n
       if (applicable.length > 0) {
         return {
           apiKeyId: backup.apiKeyId,
-          domain: entry.domain,
+          domain,
           entry: { ...entry, cookies: applicable },
+          revision: cookieRevision(backup.apiKeyId, domain, entry),
         };
       }
     }

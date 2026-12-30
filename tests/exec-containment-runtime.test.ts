@@ -56,7 +56,7 @@ vi.mock('@homebridge/node-pty-prebuilt-multiarch', () => ({
 
 const getCookieFileForUrlMock = vi.fn();
 vi.mock('$lib/server/cookieFileManager', () => ({
-  getCookieFileForUrl: (...args: unknown[]) => getCookieFileForUrlMock(...args),
+  createJobCookieFile: (...args: unknown[]) => getCookieFileForUrlMock(...args),
 }));
 
 // These APIs always validate PATHS.CONFIG_FILE. Live getters provide each test

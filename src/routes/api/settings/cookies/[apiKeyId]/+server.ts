@@ -12,12 +12,8 @@ import type { RequestHandler } from './$types';
 import { serverLogger as logger } from '$lib/server/logger';
 import { createApiError, createApiResponse, handleApiError } from '$lib/server/api-utils';
 import { listApiKeys } from '$lib/server/apikey';
-import {
-  deleteCookieBackup,
-  getCookieBackup,
-  normalizeCookieDomain,
-} from '$lib/server/cookieBackupManager';
-import { removeCachedCookieFile } from '$lib/server/cookieFileManager';
+import { deleteCookieBackup, normalizeCookieDomain } from '$lib/server/cookieBackupManager';
+import { sweepCookieFiles } from '$lib/server/cookieFileManager';
 import { requireUser } from '$lib/server/auth/requireUser';
 
 export const DELETE: RequestHandler = async ({ params, url, locals }) => {
@@ -34,17 +30,10 @@ export const DELETE: RequestHandler = async ({ params, url, locals }) => {
     }
 
     const domainParam = url.searchParams.get('domain')?.trim() || undefined;
-    const existing = getCookieBackup(apiKeyId);
-    const domainsToUnlink = domainParam
-      ? [normalizeCookieDomain(domainParam)]
-      : Object.keys(existing?.bundle.domains ?? {});
-
     const deleted = deleteCookieBackup(apiKeyId, domainParam);
 
     if (deleted) {
-      for (const domain of domainsToUnlink) {
-        await removeCachedCookieFile(domain);
-      }
+      await sweepCookieFiles();
       logger.info(
         domainParam
           ? `Deleted cookie domain "${normalizeCookieDomain(domainParam)}" for API key ${apiKeyId} via settings.`

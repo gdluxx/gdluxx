@@ -20,7 +20,7 @@ import {
   saveCookieDomain,
   toCookieBackupMetadata,
 } from '$lib/server/cookieBackupManager';
-import { removeCachedCookieFile } from '$lib/server/cookieFileManager';
+import { sweepCookieFiles } from '$lib/server/cookieFileManager';
 import { parseJson } from '$lib/server/validation/zod';
 import {
   cookieUpsertSchema,
@@ -97,6 +97,8 @@ export const PUT: RequestHandler = async ({ request }) => {
     return createApiError('Failed to save cookie backup', 500);
   }
 
+  await sweepCookieFiles();
+
   logger.info(
     `Saved cookie domain "${normalizeCookieDomain(payload.domain)}" backup for extension via API key ${auth.apiKeyId}.`,
   );
@@ -111,17 +113,10 @@ export const DELETE: RequestHandler = async ({ request, url }) => {
   }
 
   const domainParam = url.searchParams.get('domain')?.trim() || undefined;
-  const existing = getCookieBackup(auth.apiKeyId);
-  const domainsToUnlink = domainParam
-    ? [normalizeCookieDomain(domainParam)]
-    : Object.keys(existing?.bundle.domains ?? {});
-
   const deleted = deleteCookieBackup(auth.apiKeyId, domainParam);
 
   if (deleted) {
-    for (const domain of domainsToUnlink) {
-      await removeCachedCookieFile(domain);
-    }
+    await sweepCookieFiles();
     logger.info(
       domainParam
         ? `Deleted cookie domain "${normalizeCookieDomain(domainParam)}" for API key ${auth.apiKeyId}.`

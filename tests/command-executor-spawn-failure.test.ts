@@ -55,8 +55,12 @@ vi.mock('@homebridge/node-pty-prebuilt-multiarch', () => ({
 }));
 
 const getCookieFileForUrlMock = vi.fn();
+const releaseCookiesMock = vi.fn();
 vi.mock('$lib/server/cookieFileManager', () => ({
-  getCookieFileForUrl: (...args: unknown[]) => getCookieFileForUrlMock(...args),
+  createJobCookieFile: async (_jobId: string, url: string) => {
+    const path = await getCookieFileForUrlMock(url);
+    return path ? { path, release: releaseCookiesMock } : null;
+  },
 }));
 
 // Isolate the real executor from any machine-local persisted config.
@@ -207,6 +211,55 @@ describe('commandExecutor: queueing and start failures', () => {
 
     expect(pty.kill).toHaveBeenCalledTimes(1);
     expect(addOutputMock).not.toHaveBeenCalled();
+  });
+
+  describe.each([
+    [
+      'single',
+      () => executeGalleryDlCommand('https://example.com/x', [], { kind: 'web' as const }),
+    ],
+    [
+      'batch',
+      () => executeGalleryDlBatchCommand(['https://example.com/x'], [], { kind: 'web' as const }),
+    ],
+  ])('cookie copy cleanup: %s job', (_kind, run) => {
+    let exit: ((event: { exitCode: number; signal?: number }) => unknown) | undefined;
+    const pty = { ...fakePty(), onExit: (cb: typeof exit) => void (exit = cb) };
+
+    beforeEach(() => {
+      exit = undefined;
+      getCookieFileForUrlMock.mockResolvedValue('/cookies/jobs/job-1.txt');
+      spawnMock.mockImplementation(() => pty);
+    });
+
+    test.each([{ exitCode: 0 }, { exitCode: 1 }, { exitCode: 0, signal: 9 }])(
+      'released before the job completes on exit %j',
+      async (event) => {
+        await run();
+        expect(releaseCookiesMock).not.toHaveBeenCalled();
+        await exit?.(event);
+        expect(releaseCookiesMock).toHaveBeenCalledTimes(1);
+        expect(releaseCookiesMock.mock.invocationCallOrder[0]).toBeLessThan(
+          completeJobMock.mock.invocationCallOrder[0],
+        );
+      },
+    );
+
+    test('released when the spawn fails', async () => {
+      spawnMock.mockImplementation(() => {
+        throw new Error('spawn failed');
+      });
+      await run();
+      expect(releaseCookiesMock).toHaveBeenCalledTimes(1);
+    });
+
+    test('released once a job deleted while starting has exited', async () => {
+      setJobProcessMock.mockResolvedValue(false);
+      await run();
+      expect(releaseCookiesMock).not.toHaveBeenCalled();
+      await exit?.({ exitCode: 0, signal: 1 });
+      expect(releaseCookiesMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   test('executeGalleryDlBatchCommand: a throwing spawn fails the job with an explanatory output line', async () => {

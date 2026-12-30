@@ -17,6 +17,7 @@ import { auth } from '$lib/server/auth/better-auth';
 // import graph open the shared database handle at module scope.
 import { createScheduler, type Scheduler } from '$lib/server/schedules/coordinator';
 import { launchUrls } from '$lib/server/jobs/commandLauncher';
+import { cleanUpCookieFilesOnce } from '$lib/server/cookieFileManager';
 import { jobManager } from '$lib/server/jobs/jobManager';
 import { userSettingsManager } from '$lib/server/userSettingsManager';
 import { getCurrentTimestamp } from '$lib/server/settingsManager';
@@ -39,6 +40,8 @@ export const init: ServerInit = async () => {
     // eslint-disable-next-line no-console
     console.warn(warning);
   }
+  await cleanUpCookieFilesOnce();
+
   // Survives dev-HMR re-execution of this module: a second init must not arm a
   // second scan timer against the same database.
   const g = globalThis as typeof globalThis & { __gdluxxScheduler?: Scheduler };

@@ -29,6 +29,8 @@ vi.mock('$lib/server/database', () => ({
   getSharedDatabase: () => db,
 }));
 vi.mock('$app/environment', () => ({ dev: false, building: false, browser: false }));
+// Keeps the cleanup away from your real data folder.
+vi.mock('$lib/server/cookieFileManager', () => ({ sweepCookieFiles: vi.fn() }));
 vi.mock('$lib/server/logger', () => ({
   serverLogger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));

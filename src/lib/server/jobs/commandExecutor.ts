@@ -17,7 +17,7 @@ import { serverLogger as logger } from '$lib/server/logger';
 import { GALLERY_DL_MODE } from '$lib/server/galleryDlMode';
 import { PATHS, TERMINAL } from '$lib/server/constants';
 import { redactSensitiveArgs } from '$lib/server/validation/option-validation';
-import { getCookieFileForUrl } from '$lib/server/cookieFileManager';
+import { createJobCookieFile, type JobCookieFile } from '$lib/server/cookieFileManager';
 import { isUnsupportedUrlExit } from './galleryDlExit';
 import { assertConfigFileSafeForExecution } from './configGuard';
 import { ConfigExecutionBlockedError } from '$lib/server/validation/exec-policy';
@@ -42,22 +42,30 @@ export interface GalleryDlBatchCommandOptions {
 
 const START_FAILURE_MESSAGE = 'gallery-dl could not be started. Check the server logs for details.';
 
-async function withCookieArgs(candidateUrls: string[], cliArgs: string[]): Promise<string[]> {
+async function prepareCookies(
+  jobId: string,
+  candidateUrls: string[],
+  cliArgs: string[],
+): Promise<JobCookieFile | null> {
   if (cliArgs.includes('--cookies')) {
-    return cliArgs;
+    return null;
   }
 
   for (const url of candidateUrls) {
     if (!url) {
       continue;
     }
-    const cookieFile = await getCookieFileForUrl(url);
-    if (cookieFile) {
-      return [...cliArgs, '--cookies', cookieFile];
+    const cookies = await createJobCookieFile(jobId, url);
+    if (cookies) {
+      return cookies;
     }
   }
 
-  return cliArgs;
+  return null;
+}
+
+function withCookieArgs(cliArgs: string[], cookies: JobCookieFile | null): string[] {
+  return cookies ? [...cliArgs, '--cookies', cookies.path] : cliArgs;
 }
 
 async function queueExecution(
@@ -91,11 +99,18 @@ async function reportStartFailure(jobId: string, error: unknown): Promise<void> 
 }
 
 // Kills the process when its job was deleted while it was starting.
-async function attachProcess(jobId: string, ptyProcess: IPty): Promise<boolean> {
+async function attachProcess(
+  jobId: string,
+  ptyProcess: IPty,
+  cookies: JobCookieFile | null,
+): Promise<boolean> {
   if (await jobManager.setJobProcess(jobId, ptyProcess)) {
     return true;
   }
   logger.info(`Job ${jobId} was deleted while starting; killing PID ${ptyProcess.pid}`);
+  if (cookies) {
+    ptyProcess.onExit(() => void cookies.release());
+  }
   ptyProcess.kill();
   return false;
 }
@@ -127,11 +142,12 @@ async function startGalleryDlCommand(
   cliArgs: string[],
   options?: GalleryDlCommandOptions,
 ): Promise<void> {
+  let cookies: JobCookieFile | null = null;
   try {
     await assertConfigFileSafeForExecution();
 
-    const argsWithCookies = await withCookieArgs([url], cliArgs);
-    const processArgs = [...argsWithCookies, '--config', PATHS.CONFIG_FILE, url];
+    cookies = await prepareCookies(jobId, [url], cliArgs);
+    const processArgs = [...withCookieArgs(cliArgs, cookies), '--config', PATHS.CONFIG_FILE, url];
 
     logger.info(
       `Starting gallery-dl process for job ${jobId} with args:`,
@@ -146,7 +162,7 @@ async function startGalleryDlCommand(
       env: { ...process.env, NO_COLOR: '0', TERM: TERMINAL.NAME },
     });
 
-    if (!(await attachProcess(jobId, ptyProcess))) {
+    if (!(await attachProcess(jobId, ptyProcess, cookies))) {
       return;
     }
     await jobManager.addOutput(jobId, 'info', `Process started with PID: ${ptyProcess.pid}`);
@@ -164,6 +180,7 @@ async function startGalleryDlCommand(
         signal?: number | undefined;
       }): Promise<void> => {
         logger.info(`Process for job ${jobId} exited with code ${exitCode}, signal ${signal}`);
+        await cookies?.release();
 
         let handedOff = false;
         if (isUnsupportedUrlExit(exitCode)) {
@@ -206,6 +223,7 @@ async function startGalleryDlCommand(
       },
     );
   } catch (error) {
+    await cookies?.release();
     await reportStartFailure(jobId, error);
   }
 }
@@ -240,13 +258,19 @@ async function startGalleryDlBatchCommand(
   cliArgs: string[],
   options?: GalleryDlBatchCommandOptions,
 ): Promise<void> {
+  let cookies: JobCookieFile | null = null;
   try {
     await assertConfigFileSafeForExecution();
     const cookieCandidates = [...new Set([options?.cookieUrl, urls[0]])].filter((u): u is string =>
       Boolean(u),
     );
-    const argsWithCookies = await withCookieArgs(cookieCandidates, cliArgs);
-    const processArgs = [...argsWithCookies, '--config', PATHS.CONFIG_FILE, ...urls];
+    cookies = await prepareCookies(jobId, cookieCandidates, cliArgs);
+    const processArgs = [
+      ...withCookieArgs(cliArgs, cookies),
+      '--config',
+      PATHS.CONFIG_FILE,
+      ...urls,
+    ];
 
     logger.info(`Starting gallery-dl batch process for job ${jobId} with ${urls.length} URL(s)`);
 
@@ -258,7 +282,7 @@ async function startGalleryDlBatchCommand(
       env: { ...process.env, NO_COLOR: '0', TERM: TERMINAL.NAME },
     });
 
-    if (!(await attachProcess(jobId, ptyProcess))) {
+    if (!(await attachProcess(jobId, ptyProcess, cookies))) {
       return;
     }
     await jobManager.addOutput(
@@ -282,10 +306,12 @@ async function startGalleryDlBatchCommand(
         logger.info(
           `Batch process for job ${jobId} exited with code ${exitCode}, signal ${signal}`,
         );
+        await cookies?.release();
         await jobManager.completeJob(jobId, exitCode || 0);
       },
     );
   } catch (error) {
+    await cookies?.release();
     await reportStartFailure(jobId, error);
   }
 }
