@@ -62,10 +62,9 @@ Because `user` cascades to `account`, `session`, `apiKey`, and `schedules`, this
 procedure removes all of those, along with the synced extension cookie and
 extraction backups that hang off your API keys. Your API keys stop working, so
 the browser extension needs to be re-paired with a new key. The cached cookie
-text files under `<data dir>/cookies/` are **not** removed by this SQL delete,
-only deleting a key through the UI cleans those up, so remove them by hand
-afterward if you want them gone. Jobs history, your saved gallery-dl config,
-site rules, and supported-site data are **not** touched.  
+text files under `<data dir>/cookies/` are removed the next time gdluxx starts.
+Jobs history, your saved gallery-dl config, site rules, and supported-site data
+are **not** touched.  
 :::
 
 1.  **Stop gdluxx.**

@@ -61,6 +61,10 @@ files - see [The Config Page](./config-page.md#automatic-path-handling)) and
 adds `--cookies <path>` to the gallery-dl command for you. Expired cookies are
 left out of that file automatically.
 
+Each job gets its own copy of that file, which is deleted when the job ends. If
+gallery-dl refreshes your session during a job, gdluxx keeps the refreshed
+cookies for the next one, until you sync that site again.
+
 ### Precedence
 
 An explicit `--cookies` option always wins over an auto-injected one, whether
