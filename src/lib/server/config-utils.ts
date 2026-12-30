@@ -8,10 +8,12 @@
  * as published by the Free Software Foundation.
  */
 
-import { readFile, writeFile, rename, unlink, readdir, stat } from 'fs/promises';
+import { readFile, writeFile, rename, rm, unlink, readdir, stat } from 'fs/promises';
 import { join, dirname } from 'path';
+import { randomUUID } from 'node:crypto';
 import { serverLogger as logger } from '$lib/server/logger';
 import { ensureDir } from '$lib/utils/fs';
+import { ClientError } from '$lib/server/clientError';
 import { isRunningInDockerCached } from './environment';
 import {
   assertCommandExecutionAbsent,
@@ -412,9 +414,35 @@ async function pruneConfigHistory(historyDir: string): Promise<void> {
   );
 }
 
-export async function writeConfigFile(content: string): Promise<ConfigWriteResult> {
+let lastConfigWrite: Promise<unknown> = Promise.resolve();
+
+function inConfigQueue<T>(work: () => Promise<T>): Promise<T> {
+  const run = lastConfigWrite.then(work);
+  lastConfigWrite = run.catch(() => undefined);
+  return run;
+}
+
+export function writeConfigFile(content: string): Promise<ConfigWriteResult> {
+  return inConfigQueue(() => saveConfigText(content));
+}
+
+/** Reads, changes and saves the config in one go. Return `text: null` to leave the file alone. */
+export function updateConfigFile<T extends { text: string | null }>(
+  change: (content: string) => T,
+): Promise<T> {
+  return inConfigQueue(async () => {
+    const { content } = await readConfigFile();
+    const result = change(content);
+    if (result.text !== null) {
+      await saveConfigText(result.text);
+    }
+    return result;
+  });
+}
+
+async function saveConfigText(content: string): Promise<ConfigWriteResult> {
   if (!content) {
-    throw new Error('Content cannot be empty');
+    throw new ClientError('Content cannot be empty', 400);
   }
 
   // The transform only rewrites path-string leaves, so it cannot introduce or
@@ -429,7 +457,7 @@ export async function writeConfigFile(content: string): Promise<ConfigWriteResul
   assertPathsConfined(parseConfigText(transformedContent));
 
   const fullPath: string = join(DATA_PATH, CONFIG_FILE);
-  const tmpPath = `${fullPath}.tmp`;
+  const tmpPath = `${fullPath}.${randomUUID()}.tmp`;
 
   await ensureDir(dirname(fullPath));
 
@@ -468,8 +496,13 @@ export async function writeConfigFile(content: string): Promise<ConfigWriteResul
     await pruneConfigHistory(historyDir);
   }
 
-  await writeFile(tmpPath, transformedContent, 'utf-8');
-  await rename(tmpPath, fullPath);
+  try {
+    await writeFile(tmpPath, transformedContent, 'utf-8');
+    await rename(tmpPath, fullPath);
+  } catch (error) {
+    await rm(tmpPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
 
   return {
     success: true,

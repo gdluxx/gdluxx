@@ -19,13 +19,15 @@
   import { invalidateAll } from '$app/navigation';
   import { clientLogger } from '$lib/client/logger';
   import { toastStore } from '$lib/stores/toast';
-  import { fetchConfigContent, fetchExampleConfig } from '$lib/api/config-editor';
+  import {
+    fetchConfigContent,
+    fetchExampleConfig,
+    type ConfigContent,
+  } from '$lib/api/config-editor';
 
   interface Props {
     value?: string;
-    onSave?:
-      | ((content: string) => Promise<{ message: string; [key: string]: unknown }>)
-      | undefined;
+    onSave?: ((content: string) => Promise<{ message: string; content?: string }>) | undefined;
     theme?: 'light' | 'dark';
     height?: string;
     readonly?: boolean;
@@ -89,8 +91,14 @@
   let showRestoreConfirmModal = $state(false);
   let isRestoring = $state(false);
 
-  // Track if content has changed
-  const isDirty = $derived(value !== initialValue);
+  // CodeMirror turns Windows line endings into plain ones, which isn't a real edit
+  const normalizeNewlines = (text: string) => text.replace(/\r\n?/g, '\n');
+
+  const isDirty = $derived(normalizeNewlines(value) !== normalizeNewlines(initialValue));
+
+  const isModalOpen = $derived(
+    showConfirmModal || showUploadModal || showReloadConfirmModal || showRestoreConfirmModal,
+  );
 
   // format relative time
   function formatRelativeTime(isoString: string): string {
@@ -162,7 +170,15 @@
     saveStatus = 'Saving...';
 
     try {
-      const result = await onSave(value);
+      const submitted = value;
+      const result = await onSave(submitted);
+      const saved = result.content ?? submitted;
+      initialValue = saved;
+      currentSource = 'config';
+      // Don't stomp on anything typed while the save was running
+      if (value === submitted) {
+        value = saved;
+      }
       saveStatus = result.message;
       setTimeout(() => {
         saveStatus = '';
@@ -192,13 +208,22 @@
     isFullscreen = !isFullscreen;
   }
 
+  function showLoadedConfig(config: ConfigContent) {
+    value = config.content;
+    initialValue = config.content;
+    if (config.source) {
+      currentSource = config.source;
+    }
+    // No mtime means it's probably the example config
+    onLastSavedChange?.(config.mtimeISO);
+  }
+
   async function handleUploadSuccess(file: File) {
     try {
       isUploading = true;
       clientLogger.info('Config upload completed, refreshing content', { filename: file.name });
 
-      const result = await fetchConfigContent(uploadEndpoint);
-      value = result.content;
+      showLoadedConfig(await fetchConfigContent(uploadEndpoint));
       clientLogger.info('Config content updated successfully after upload');
 
       if (invalidateAfterUpload) {
@@ -261,23 +286,10 @@
       clientLogger.info('Reloading config from disk');
 
       const result = await fetchConfigContent(reloadEndpoint);
-      const newContent = result.content;
-      value = newContent;
-      initialValue = newContent;
-
-      if (result.source) {
-        currentSource = result.source;
-      }
-
-      if (result.mtimeISO) {
-        onLastSavedChange?.(result.mtimeISO);
-      } else {
-        // If no mtime it's probably the example config
-        onLastSavedChange?.(undefined);
-      }
+      showLoadedConfig(result);
 
       clientLogger.info('Config reloaded successfully');
-      onReloadSuccess?.(newContent);
+      onReloadSuccess?.(result.content);
     } catch (error) {
       const err = error instanceof Error ? error : new Error('Config reload failed');
       clientLogger.error('Error during config reload:', err);
@@ -347,12 +359,8 @@
       }
     }
 
-    if (event.key === 'Escape' && showConfirmModal) {
-      event.preventDefault();
-      cancelSave();
-    }
-
-    if (event.key === 'Escape' && !showConfirmModal && isFullscreen) {
+    // Open dialogs and CodeMirror popups get first dibs on Escape
+    if (event.key === 'Escape' && isFullscreen && !isModalOpen && !event.defaultPrevented) {
       event.preventDefault();
       toggleFullscreen();
     }
@@ -373,22 +381,12 @@
       parent: container,
     });
 
-    container.addEventListener('keydown', handleKeyDown);
-
-    document.addEventListener('keydown', handleKeyDown);
-
     checkLintErrors();
   });
 
   onDestroy(() => {
     if (editor) {
       editor.destroy();
-    }
-    if (container) {
-      container.removeEventListener('keydown', handleKeyDown);
-    }
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('keydown', handleKeyDown);
     }
   });
 
@@ -426,6 +424,8 @@
     }
   });
 </script>
+
+<svelte:document onkeydown={handleKeyDown} />
 
 <div
   class="transition-all duration-300 {isFullscreen
@@ -654,6 +654,7 @@
   <UploadModal
     show={showUploadModal}
     type="config"
+    endpoint={uploadEndpoint}
     onClose={handleUploadClose}
     onUploadSuccess={handleUploadSuccess}
   />

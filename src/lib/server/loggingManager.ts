@@ -8,6 +8,7 @@
  * as published by the Free Software Foundation.
  */
 
+import type { Database } from 'better-sqlite3';
 import { getCurrentTimestamp } from './settingsManager';
 import { openDatabase } from './database';
 import { transformLogPath } from './config-utils';
@@ -30,8 +31,9 @@ export const DEFAULT_SERVER_LOGGING_CONFIG: ServerLoggingConfig = {
 
 // Server logging functions
 export async function readServerLoggingConfig(): Promise<ServerLoggingConfig> {
+  let db: Database | undefined;
   try {
-    const db = openDatabase();
+    db = openDatabase();
     const stmt = db.prepare(`
 			SELECT enabled, level, format, consoleEnabled, fileEnabled, 
 			       fileDirectory, fileMaxSize, fileMaxFiles, performanceLogging, 
@@ -52,7 +54,6 @@ export async function readServerLoggingConfig(): Promise<ServerLoggingConfig> {
           slowQueryThreshold: number;
         }
       | undefined;
-    db.close();
 
     if (row) {
       return {
@@ -76,12 +77,15 @@ export async function readServerLoggingConfig(): Promise<ServerLoggingConfig> {
     console.error('Failed to read server logging config:', error);
     // defaults on error
     return { ...DEFAULT_SERVER_LOGGING_CONFIG };
+  } finally {
+    db?.close();
   }
 }
 
 export async function writeServerLoggingConfig(config: ServerLoggingConfig): Promise<void> {
+  let db: Database | undefined;
   try {
-    const db = openDatabase();
+    db = openDatabase();
     const timestamp = getCurrentTimestamp();
 
     const stmt = db.prepare(`
@@ -106,12 +110,12 @@ export async function writeServerLoggingConfig(config: ServerLoggingConfig): Pro
       timestamp,
       timestamp,
     );
-
-    db.close();
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Failed to write server logging config:', error);
     throw error;
+  } finally {
+    db?.close();
   }
 }
 

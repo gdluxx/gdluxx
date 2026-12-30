@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { dev } from '$app/environment';
+import { ClientError } from '$lib/server/clientError';
 
 export interface ApiResponse<T = unknown> {
   success: boolean;
@@ -27,13 +28,10 @@ export const createApiError = (message: string, statusCode = 500): Response => {
 };
 
 export const getClientSafeMessage = (err: Error): string => {
-  if (dev) {
+  if (dev || err instanceof ClientError) {
     return err.message;
   }
 
-  if (err.name === 'ValidationError') {
-    return 'Invalid input provided.';
-  }
   if (err.name === 'NotFoundError') {
     return 'Resource not found.';
   }
@@ -50,5 +48,15 @@ export const getClientSafeMessage = (err: Error): string => {
 export const handleApiError = (err: unknown): Response => {
   const message =
     err instanceof Error ? getClientSafeMessage(err) : 'An unexpected error occurred.';
-  return createApiError(message, 500);
+  return createApiError(message, err instanceof ClientError ? err.statusCode : 500);
+};
+
+export const readJsonObject = async (request: Request): Promise<Record<string, unknown>> => {
+  const body: unknown = await request.json().catch((error) => {
+    throw new ClientError('Invalid JSON payload.', 400, { cause: error });
+  });
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new ClientError('Expected a JSON object.', 400);
+  }
+  return body as Record<string, unknown>;
 };

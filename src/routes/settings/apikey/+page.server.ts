@@ -13,6 +13,7 @@ import { dev } from '$app/environment';
 import type { Actions } from './$types';
 import { serverLogger as logger } from '$lib/server/logger';
 import { createPageLoad } from '$lib/utils/page-load';
+import { ClientError } from '$lib/server/clientError';
 import { requireUser } from '$lib/server/auth/requireUser';
 import {
   createApiKey,
@@ -146,6 +147,9 @@ export const actions: Actions = {
         deletedKeyId: keyId,
       };
     } catch (error) {
+      if (error instanceof ClientError) {
+        return fail(error.statusCode, { error: error.message, success: false });
+      }
       logger.error('Error deleting API key:', error);
       return fail(500, {
         error: getClientSafeMessage(error as Error),

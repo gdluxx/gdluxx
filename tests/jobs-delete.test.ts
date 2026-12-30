@@ -383,10 +383,10 @@ describe('DELETE /api/command/job/[jobId]', () => {
     expect(job.rowExistedAtKill).toEqual([false]);
   });
 
-  test('a missing job keeps the existing missing-job response', async () => {
+  test('a missing job is a 404', async () => {
     const response = await deleteOneRoute(deleteOneRequest('missing'));
 
-    expect(response.status).toBe(500);
+    expect(response.status).toBe(404);
     expect((await response.json()).success).toBe(false);
   });
 

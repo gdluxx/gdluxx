@@ -10,7 +10,13 @@
 
 import type { RequestHandler } from './$types';
 import { serverLogger as logger } from '$lib/server/logger';
-import { createApiError, createApiResponse, handleApiError } from '$lib/server/api-utils';
+import {
+  createApiError,
+  createApiResponse,
+  handleApiError,
+  readJsonObject,
+} from '$lib/server/api-utils';
+import { ClientError } from '$lib/server/clientError';
 import { validateInput } from '$lib/server/validation/validation-utils';
 import { configUpdateSchema } from '$lib/server/validation/config-validation';
 import { readConfigFile, writeConfigFile } from '$lib/server/config-utils';
@@ -41,21 +47,21 @@ export const POST: RequestHandler = async ({ request, locals }): Promise<Respons
     if (contentType.includes('multipart/form-data')) {
       // Handling file upload
       const formData = await request.formData();
-      const file = formData.get('file') as File;
+      const file = formData.get('file');
 
-      if (!file) {
-        throw new Error('No file uploaded');
+      if (!(file instanceof File)) {
+        throw new ClientError('No file uploaded', 400);
       }
 
       if (!file.name.endsWith('.json')) {
-        throw new Error('Only JSON files are allowed');
+        throw new ClientError('Only JSON files are allowed', 400);
       }
 
       content = await file.text();
     } else {
-      const body = await request.json();
+      const body = await readJsonObject(request);
       validateInput(body, configUpdateSchema);
-      content = body.content;
+      content = body.content as string;
     }
 
     const result: ConfigWriteResult = await writeConfigFile(content);

@@ -18,6 +18,7 @@
   interface UploadModalProps {
     show: boolean;
     type: UploadType;
+    endpoint?: string;
     size?: ModalSize;
     showCloseButton?: boolean;
     preventEscapeClose?: boolean;
@@ -29,6 +30,7 @@
   const {
     show = false,
     type,
+    endpoint,
     size = 'md',
     showCloseButton: _showCloseButton = true,
     preventEscapeClose = false,
@@ -46,7 +48,7 @@
           title: 'Upload configuration file',
           description: 'Upload a gallery-dl config file (.json)',
           acceptedTypes: '.json',
-          endpoint: '/config',
+          endpoint: '/api/config',
         }
       : type === 'urls'
         ? {
@@ -87,13 +89,14 @@
       const formData = new FormData();
       formData.append('file', selectedFile);
 
-      const response = await fetch(uploadConfig.endpoint, {
+      const response = await fetch(endpoint ?? uploadConfig.endpoint, {
         method: 'POST',
         body: formData,
       });
 
-      if (!response.ok) {
-        throw new Error('Upload failed');
+      const result = await response.json().catch(() => null);
+      if (!response.ok || result?.success === false) {
+        throw new Error(result?.error ?? `HTTP ${response.status}`);
       }
 
       toastStore.success(`File "${selectedFile.name}" uploaded successfully`);

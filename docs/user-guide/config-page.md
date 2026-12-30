@@ -53,8 +53,8 @@ If you already have a gallery-dl `config.json` file
 
 1. Click the **"Import"** button at the top
 2. Select your `config.json` file
-3. The file is loaded into the editor
-4. Review it and click Save to apply
+3. Click **"Upload file"**
+4. The file is saved right away and shows up in the editor
 
 This replaces your current gallery-dl config if you already had one other than
 the default in gdluxx, so make sure you want to do this!

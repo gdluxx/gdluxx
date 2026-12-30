@@ -10,6 +10,7 @@
 
 import { auth } from '$lib/server/auth/better-auth';
 import { serverLogger as logger } from '$lib/server/logger';
+import { ClientError } from '$lib/server/clientError';
 import { sweepCookieFiles } from '$lib/server/cookieFileManager';
 import { API_KEY_EXPIRY_DAYS } from '$lib/apikey/validation-schemas';
 import { API_KEY_STATEMENTS } from './permissions';
@@ -145,7 +146,7 @@ export async function deleteApiKey(keyId: string, userId: string): Promise<void>
     const result: RunResult = stmt.run(keyId, userId);
 
     if (result.changes === 0) {
-      throw new Error('API key not found');
+      throw new ClientError('API key not found', 404);
     }
 
     await sweepCookieFiles();

@@ -9,25 +9,24 @@
   -->
 
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { themeStore } from '$lib/themes/themeStore';
-  import { enhance } from '$app/forms';
+  import { deserialize } from '$app/forms';
+  import { resolve } from '$app/paths';
+  import type { ActionResult } from '@sveltejs/kit';
   import { ConfigEditor, Icon } from '$lib/components';
   import { Info, PageLayout } from '$lib/components/ui';
-  import {
-    type ConfigSaveSuccessResult,
-    isConfigSaveSuccess,
-    type FormFailureResult,
-    isFormFailure,
-  } from '$lib/types/form-results';
+  import { isConfigSaveSuccess, isFormFailure } from '$lib/types/form-results';
   import { clientLogger as logger } from '$lib/client/logger';
 
   const { data } = $props();
 
   let theme = $state<'light' | 'dark'>('light');
-  let _isSubmitting = $state(false);
-  let jsonContent = $state('{}');
-  let lastSavedISO = $state<string | undefined>(undefined);
+  // The editor grabs its starting text on mount, before the effect below runs
+  let jsonContent = $state(untrack(() => (data.success ? data.content : '{}')));
+  let lastSavedISO = $state<string | undefined>(
+    untrack(() => (data.success ? data.mtimeISO : undefined)),
+  );
   let saveError = $state<string | null>(null);
 
   // React to data changes from invalidation
@@ -40,21 +39,34 @@
     lastSavedISO = data.success ? data.mtimeISO : undefined;
   });
 
-  let configForm: HTMLFormElement | undefined = $state();
-
   async function saveJsonFile(content: string) {
-    if (!configForm) {
-      return { message: 'Form not available' };
+    saveError = null;
+
+    try {
+      const response = await fetch(resolve('/config'), {
+        method: 'POST',
+        headers: { accept: 'application/json', 'x-sveltekit-action': 'true' },
+        // FormData would switch every line ending to the Windows kind
+        body: new URLSearchParams({ content }),
+      });
+      const result: ActionResult = deserialize(await response.text());
+
+      if (result.type === 'failure' && isFormFailure(result.data)) {
+        throw new Error(result.data.error ?? 'Failed to save configuration');
+      }
+      if (result.type !== 'success' || !isConfigSaveSuccess(result.data)) {
+        throw new Error('Failed to save configuration');
+      }
+
+      lastSavedISO = new Date().toISOString();
+      return {
+        message: result.data.message ?? 'Saved successfully!',
+        content: result.data.content,
+      };
+    } catch (error) {
+      saveError = error instanceof Error ? error.message : 'Failed to save configuration';
+      throw error;
     }
-
-    const contentInput = configForm.querySelector('input[name="content"]') as HTMLInputElement;
-    if (contentInput) {
-      contentInput.value = content;
-    }
-
-    configForm.requestSubmit();
-
-    return { message: 'Submitting...' };
   }
 
   onMount(() => {
@@ -130,56 +142,23 @@
       </Info>
     {/if}
 
-    <form
-      bind:this={configForm}
-      method="POST"
-      use:enhance={() => {
-        _isSubmitting = true;
-        saveError = null;
-        return async ({ result }) => {
-          _isSubmitting = false;
-
-          if (result.type === 'success' && result.data) {
-            if (isConfigSaveSuccess(result.data)) {
-              const data: ConfigSaveSuccessResult = result.data;
-              // If paths were transformed, update editor
-              if (data.transformed && data.content) {
-                jsonContent = data.content;
-              }
-              lastSavedISO = new Date().toISOString();
-            }
-          } else if (result.type === 'failure' && result.data && isFormFailure(result.data)) {
-            const data: FormFailureResult = result.data;
-            saveError = data.error ?? 'Failed to save configuration';
-          } else if (result.type !== 'success') {
-            saveError = 'Failed to save configuration';
-          }
-        };
-      }}
-    >
-      <input
-        type="hidden"
-        name="content"
-        value={jsonContent}
-      />
-      <ConfigEditor
-        bind:value={jsonContent}
-        {theme}
-        onSave={saveJsonFile}
-        height="75vh"
-        enableUpload
-        enableReload
-        enableSourceBadge
-        enableRestoreDefaults
-        source={data.success ? data.source : 'example'}
-        {lastSavedISO}
-        onUploadSuccess={handleUploadSuccess}
-        onReloadSuccess={handleReloadSuccess}
-        onReloadError={handleReloadError}
-        onRestoreSuccess={handleRestoreSuccess}
-        onRestoreError={handleRestoreError}
-        onLastSavedChange={handleLastSavedChange}
-      />
-    </form>
+    <ConfigEditor
+      bind:value={jsonContent}
+      {theme}
+      onSave={saveJsonFile}
+      height="75vh"
+      enableUpload
+      enableReload
+      enableSourceBadge
+      enableRestoreDefaults
+      source={data.success ? data.source : 'example'}
+      {lastSavedISO}
+      onUploadSuccess={handleUploadSuccess}
+      onReloadSuccess={handleReloadSuccess}
+      onReloadError={handleReloadError}
+      onRestoreSuccess={handleRestoreSuccess}
+      onRestoreError={handleRestoreError}
+      onLastSavedChange={handleLastSavedChange}
+    />
   {/if}
 </PageLayout>

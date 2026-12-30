@@ -10,6 +10,8 @@
 
 import { siteConfigManager } from './siteConfigManager';
 
+const FETCH_TIMEOUT_MS = 30_000;
+
 interface SiteTableRow {
   site: string;
   url: string;
@@ -28,22 +30,24 @@ export class SiteDataFetcher {
       // eslint-disable-next-line no-console
       console.log('Fetching supported sites from gallery-dl documentation...');
 
-      const response = await fetch(SiteDataFetcher.GITHUB_URL);
+      const response = await fetch(SiteDataFetcher.GITHUB_URL, {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
 
       const markdown = await response.text();
       const sites = this.parseMarkdownTable(markdown);
+      if (sites.length === 0) {
+        throw new Error('No supported sites found in the gallery-dl documentation');
+      }
 
       // eslint-disable-next-line no-console
       console.log(`Parsed ${sites.length} sites from gallery-dl documentation`);
 
-      // Clear old data before inserting new data
-      await siteConfigManager.clearSupportedSites();
-
-      for (const site of sites) {
-        await siteConfigManager.upsertSupportedSite({
+      await siteConfigManager.replaceSupportedSites(
+        sites.map((site) => ({
           name: site.site,
           url: site.url,
           url_pattern: this.generateUrlPattern(site.url),
@@ -51,15 +55,14 @@ export class SiteDataFetcher {
           capabilities: this.parseCapabilities(site.capabilities),
           auth_supported: site.authentication.toLowerCase().includes('supported'),
           last_fetched: now,
-        });
-      }
-
-      await siteConfigManager.updateSiteDataMeta({
-        last_fetch_attempt: now,
-        last_successful_fetch: now,
-        sites_count: sites.length,
-        fetch_error: undefined,
-      });
+        })),
+        {
+          last_fetch_attempt: now,
+          last_successful_fetch: now,
+          sites_count: sites.length,
+          fetch_error: undefined,
+        },
+      );
 
       // eslint-disable-next-line no-console
       console.log('Successfully updated supported sites database');
@@ -67,10 +70,14 @@ export class SiteDataFetcher {
       // eslint-disable-next-line no-console
       console.error('Failed to fetch supported sites:', error);
 
-      await siteConfigManager.updateSiteDataMeta({
-        last_fetch_attempt: now,
-        fetch_error: error instanceof Error ? error.message : 'Unknown error',
-      });
+      try {
+        await siteConfigManager.updateSiteDataMeta({
+          last_fetch_attempt: now,
+          fetch_error: error instanceof Error ? error.message : 'Unknown error',
+        });
+      } catch {
+        // Already logged, and the first error is the one worth passing on.
+      }
 
       throw error;
     }

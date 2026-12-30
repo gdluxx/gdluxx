@@ -9,7 +9,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { mkdtemp, readFile, rm } from 'fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -333,5 +333,88 @@ describe('POST /api/config: write-path containment [REM-006]', () => {
     expect(response.status).toBeGreaterThanOrEqual(400);
     const written = await readConfigOnDisk();
     expect(written).not.toContain('"exec"');
+  });
+});
+
+describe('config writes happen one at a time', () => {
+  test('merges and saves at the same time do not lose anything or trip over each other', async () => {
+    const utils = await loadConfigUtils();
+    await utils.writeConfigFile('{}');
+    const { POST } = await loadMergeRoute();
+
+    const responses = await Promise.all(
+      Array.from({ length: 10 }, (_, i) =>
+        POST(
+          requestEvent<typeof POST>(
+            mergeRequest('http://localhost/api/config/merge', ['extractor', `site${i}`], i),
+          ),
+        ),
+      ),
+    );
+
+    expect(responses.map((response) => response.status)).toEqual(Array(10).fill(200));
+    const saved = JSON.parse((await readConfigOnDisk()) as string);
+    expect(Object.keys(saved.extractor)).toHaveLength(10);
+
+    await Promise.all(
+      Array.from({ length: 10 }, (_, i) => utils.writeConfigFile(JSON.stringify({ i }))),
+    );
+    expect(await readConfigOnDisk()).toBe('{"i":9}');
+  });
+
+  test('a rejected save does not block the next one', async () => {
+    const { writeConfigFile } = await loadConfigUtils();
+    const [bad, good] = await Promise.allSettled([writeConfigFile('nope'), writeConfigFile('{}')]);
+    expect(bad.status).toBe('rejected');
+    expect(good.status).toBe('fulfilled');
+  });
+
+  test('a merge that needs an overwrite first leaves the file alone', async () => {
+    const { updateConfigFile, writeConfigFile } = await loadConfigUtils();
+    await writeConfigFile('{"a":1}');
+    await updateConfigFile(() => ({ text: null }));
+    expect(await readConfigOnDisk()).toBe('{"a":1}');
+    expect(await readdir(dataDir)).toEqual(['config.json']);
+  });
+
+  test('a failed write cleans up its temp file', async () => {
+    vi.doMock('fs/promises', async (importOriginal) => ({
+      ...(await importOriginal<Record<string, unknown>>()),
+      rename: vi.fn().mockRejectedValue(new Error('disk trouble')),
+    }));
+    try {
+      const { writeConfigFile } = await loadConfigUtils();
+      await expect(writeConfigFile('{}')).rejects.toThrow('disk trouble');
+      expect(await readdir(dataDir)).toEqual([]);
+    } finally {
+      vi.doUnmock('fs/promises');
+    }
+  });
+});
+
+describe('POST /api/config: status codes', () => {
+  test('an uploaded file is saved and read back', async () => {
+    const { GET, POST } = await loadConfigRoute();
+    const upload = multipartRequest('http://localhost/api/config', 'mine.json', '{"a":1}');
+    expect((await POST(requestEvent<typeof POST>(upload))).status).toBe(200);
+
+    const loaded = await GET(requestEvent<typeof GET>(new Request('http://localhost/api/config')));
+    expect((await loaded.json()).data).toMatchObject({ content: '{"a":1}', source: 'config' });
+  });
+
+  test('client mistakes are a 400', async () => {
+    const { POST } = await loadConfigRoute();
+    const url = 'http://localhost/api/config';
+    const requests = [
+      multipartRequest(url, 'config.txt', '{}'),
+      multipartRequest(url, 'config.json', ''),
+      new Request(url, { method: 'POST', body: new FormData() }),
+      new Request(url, { method: 'POST', body: '{oops' }),
+      jsonConfigRequest(url, '{oops'),
+    ];
+    for (const request of requests) {
+      expect((await POST(requestEvent<typeof POST>(request))).status).toBe(400);
+    }
+    expect(await readConfigOnDisk()).toBeNull();
   });
 });

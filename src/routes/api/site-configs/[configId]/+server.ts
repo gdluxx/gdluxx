@@ -11,7 +11,12 @@
 import type { RequestHandler } from './$types';
 import { siteConfigManager } from '$lib/server/siteConfigManager';
 import { validateInput } from '$lib/server/validation/validation-utils';
-import { createApiResponse, createApiError, handleApiError } from '$lib/server/api-utils';
+import {
+  createApiResponse,
+  createApiError,
+  handleApiError,
+  readJsonObject,
+} from '$lib/server/api-utils';
 import {
   siteConfigUpdateSchema,
   siteConfigIdSchema,
@@ -33,9 +38,6 @@ export const GET: RequestHandler = async ({ params, locals }) => {
     return createApiResponse({ config });
   } catch (error) {
     logger.error('Failed to fetch site config:', error);
-    if (error instanceof Error && error.message.includes('Validation failed')) {
-      return createApiError('Invalid config ID', 400);
-    }
     return handleApiError(error as Error);
   }
 };
@@ -45,7 +47,7 @@ export const PUT: RequestHandler = async ({ request, params, locals }) => {
   try {
     validateInput(params, siteConfigIdSchema);
     const configId = parseInt(params.configId || '0');
-    const data = await request.json();
+    const data = await readJsonObject(request);
 
     validateInput(data, siteConfigUpdateSchema);
 
@@ -58,12 +60,6 @@ export const PUT: RequestHandler = async ({ request, params, locals }) => {
     return createApiResponse({ config });
   } catch (error) {
     logger.error('Failed to update site config:', error);
-    if (error instanceof Error && error.message.includes('Validation failed')) {
-      return createApiError('Invalid site configuration data', 400);
-    }
-    if (error instanceof Error && error.message.includes('UNIQUE constraint')) {
-      return createApiError('Site pattern already exists', 409);
-    }
     return handleApiError(error as Error);
   }
 };
@@ -82,9 +78,6 @@ export const DELETE: RequestHandler = async ({ params, locals }) => {
     return createApiResponse({ message: 'Site config deleted successfully' });
   } catch (error) {
     logger.error('Failed to delete site config:', error);
-    if (error instanceof Error && error.message.includes('Validation failed')) {
-      return createApiError('Invalid config ID', 400);
-    }
     return handleApiError(error as Error);
   }
 };

@@ -1,3 +1,5 @@
+import { ClientError } from '$lib/server/clientError';
+
 export interface ValidationRule {
   required?: boolean;
   minLength?: number;
@@ -41,9 +43,7 @@ export const validateInput = (data: Record<string, unknown>, schema: ValidationS
   }
 
   if (errors.length > 0) {
-    const error = new Error(errors.join(', '));
-    error.name = 'ValidationError';
-    throw error;
+    throw new ClientError(errors.join(', '), 400);
   }
 };
 
@@ -94,9 +94,7 @@ export const sanitizeDomainPattern = (pattern: string): string => {
 
 export const validateNestedObject = (data: unknown, schema: ValidationSchema, path = ''): void => {
   if (typeof data !== 'object' || data === null) {
-    const error = new Error(`${path || 'data'} must be an object`);
-    error.name = 'ValidationError';
-    throw error;
+    throw new ClientError(`${path || 'data'} must be an object`, 400);
   }
 
   validateInput(data as Record<string, unknown>, schema);

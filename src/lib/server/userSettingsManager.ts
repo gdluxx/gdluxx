@@ -10,6 +10,7 @@
 
 /* eslint-disable no-console */
 
+import type { Database } from 'better-sqlite3';
 import { openDatabase } from './database';
 import type { ThemeName } from '$lib/themes/themeUtils';
 
@@ -25,18 +26,32 @@ export const DEFAULT_SETTINGS: UserSettings = {
   maxBatchUrls: 200,
 };
 
+function getCurrentTimestamp(): number {
+  return Date.now();
+}
+
+function withDatabase<T>(work: (db: Database) => T): T {
+  const db = openDatabase();
+  try {
+    return work(db);
+  } finally {
+    db.close();
+  }
+}
+
 export const userSettingsManager = {
   // Get user current settings
   getUserSettings(userId: string): UserSettings {
     try {
-      const db = openDatabase();
-      const stmt = db.prepare(
-        'SELECT warnOnSiteRuleOverride, selectedTheme, maxBatchUrls FROM user WHERE id = ?',
-      );
-      const row = stmt.get(userId) as
+      const row = withDatabase((db) =>
+        db
+          .prepare(
+            'SELECT warnOnSiteRuleOverride, selectedTheme, maxBatchUrls FROM user WHERE id = ?',
+          )
+          .get(userId),
+      ) as
         | { warnOnSiteRuleOverride: number; selectedTheme: string; maxBatchUrls: number | null }
         | undefined;
-      db.close();
 
       if (row) {
         return {
@@ -55,37 +70,30 @@ export const userSettingsManager = {
   // Update user settings
   updateUserSettings(userId: string, settings: Partial<UserSettings>): void {
     try {
-      const db = openDatabase();
-      const timestamp = Math.floor(Date.now() / 1000);
+      const fields: string[] = [];
+      const values: Array<string | number> = [];
 
       if (settings.warnOnSiteRuleOverride !== undefined) {
-        const stmt = db.prepare(`
-          UPDATE user 
-          SET warnOnSiteRuleOverride = ?, updatedAt = ? 
-          WHERE id = ?
-        `);
-        stmt.run(settings.warnOnSiteRuleOverride ? 1 : 0, timestamp, userId);
+        fields.push('warnOnSiteRuleOverride = ?');
+        values.push(settings.warnOnSiteRuleOverride ? 1 : 0);
       }
-
       if (settings.selectedTheme !== undefined) {
-        const stmt = db.prepare(`
-          UPDATE user 
-          SET selectedTheme = ?, updatedAt = ? 
-          WHERE id = ?
-        `);
-        stmt.run(settings.selectedTheme, timestamp, userId);
+        fields.push('selectedTheme = ?');
+        values.push(settings.selectedTheme);
       }
-
       if (settings.maxBatchUrls !== undefined) {
-        const stmt = db.prepare(`
-          UPDATE user
-          SET maxBatchUrls = ?, updatedAt = ?
-          WHERE id = ?
-        `);
-        stmt.run(settings.maxBatchUrls, timestamp, userId);
+        fields.push('maxBatchUrls = ?');
+        values.push(settings.maxBatchUrls);
+      }
+      if (fields.length === 0) {
+        return;
       }
 
-      db.close();
+      withDatabase((db) =>
+        db
+          .prepare(`UPDATE user SET ${fields.join(', ')}, updatedAt = ? WHERE id = ?`)
+          .run(...values, getCurrentTimestamp(), userId),
+      );
     } catch (error) {
       console.error('Failed to update user settings:', error);
       throw error;

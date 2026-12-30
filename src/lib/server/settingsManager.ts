@@ -17,21 +17,18 @@ export function getCurrentTimestamp(): number {
   return Date.now();
 }
 
-export function createSettingsManager<T>(
+export function createSettingsManager<T extends object>(
   tableName: string,
   defaults: T,
-  transformer?: (row: Record<string, unknown>) => T,
+  columns: ReadonlyArray<keyof T & string>,
 ) {
   return {
     read: async (): Promise<T> => {
       try {
-        const stmt = db.prepare(`SELECT * FROM ${tableName} WHERE id = 1`);
-        const row = stmt.get() as Record<string, unknown> | undefined;
+        const stmt = db.prepare(`SELECT ${columns.join(', ')} FROM ${tableName} WHERE id = 1`);
+        const row = stmt.get() as T | undefined;
 
-        if (row) {
-          return transformer ? transformer(row) : (row as T);
-        }
-        return { ...defaults };
+        return row ?? { ...defaults };
       } catch (error) {
         serverLogger.error('Error reading config from database:', { tableName, error });
         return { ...defaults };
@@ -41,11 +38,11 @@ export function createSettingsManager<T>(
     write: async (data: T): Promise<void> => {
       try {
         const now = getCurrentTimestamp();
-        const dataObj = data as Record<string, unknown>;
-        const columns = Object.keys(dataObj);
         const placeholders = columns.map(() => '?').join(', ');
+        const assignments = columns.map((column) => `${column} = excluded.${column}`).join(', ');
 
-        const values = Object.values(dataObj).map((value) => {
+        const values = columns.map((column) => {
+          const value: unknown = data[column];
           if (typeof value === 'boolean') {
             return value ? 1 : 0;
           }
@@ -59,11 +56,10 @@ export function createSettingsManager<T>(
         });
 
         const stmt = db.prepare(`
-					INSERT OR REPLACE INTO ${tableName} (id, ${columns.join(', ')}, createdAt, updatedAt)
-					VALUES (1, ${placeholders}, 
-						COALESCE((SELECT createdAt FROM ${tableName} WHERE id = 1), ?),
-						?)
-				`);
+          INSERT INTO ${tableName} (id, ${columns.join(', ')}, createdAt, updatedAt)
+          VALUES (1, ${placeholders}, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET ${assignments}, updatedAt = excluded.updatedAt
+        `);
 
         stmt.run(...values, now, now);
       } catch (error) {

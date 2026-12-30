@@ -22,7 +22,13 @@ import {
   type NewApiKeyResponse,
   createApiKeySchema,
 } from '$lib/server/apikey';
-import { createApiResponse, handleApiError } from '$lib/server/api-utils';
+import {
+  createApiError,
+  createApiResponse,
+  handleApiError,
+  readJsonObject,
+} from '$lib/server/api-utils';
+import { ClientError } from '$lib/server/clientError';
 import { validateInput } from '$lib/server/validation/validation-utils';
 import { requireUser } from '$lib/server/auth/requireUser';
 
@@ -42,25 +48,25 @@ export const GET: RequestHandler = async ({ locals }): Promise<Response> => {
 export const POST: RequestHandler = async ({ request, locals }): Promise<Response> => {
   const user = requireUser(locals);
   try {
-    const body: CreateApiKeyRequest = await request.json();
-
-    validateInput(body as unknown as Record<string, unknown>, createApiKeySchema);
+    const payload = await readJsonObject(request);
+    validateInput(payload, createApiKeySchema);
+    const body = payload as unknown as CreateApiKeyRequest;
 
     const nameError: string | null = validateApiKeyName(body.name || '');
     if (nameError) {
-      return handleApiError(new Error(nameError));
+      return createApiError(nameError, 400);
     }
 
     const trimmedName: string = body.name.trim();
     const existingKey: ApiKey | null = await findApiKeyByName(trimmedName, user.id);
     if (existingKey) {
-      return handleApiError(new Error(API_KEY_VALIDATION.NAME.DUPLICATE_MESSAGE));
+      return createApiError(API_KEY_VALIDATION.NAME.DUPLICATE_MESSAGE, 409);
     }
 
     if (body.expiresAt) {
       const expirationError: string | null = validateExpirationDate(body.expiresAt);
       if (expirationError) {
-        return handleApiError(new Error(expirationError));
+        return createApiError(expirationError, 400);
       }
     }
 
@@ -83,6 +89,9 @@ export const POST: RequestHandler = async ({ request, locals }): Promise<Respons
     resp.headers.set('Cache-Control', 'no-store');
     return resp;
   } catch (error) {
+    if (error instanceof ClientError) {
+      return handleApiError(error);
+    }
     logger.error('Error creating API key:', error);
     return handleApiError(new Error(API_KEY_VALIDATION.SERVER.CREATION_FAILED));
   }

@@ -11,6 +11,7 @@
 import type Database from 'better-sqlite3';
 import { openDatabase } from '$lib/server/database';
 import { serverLogger } from '$lib/server/logger';
+import { ClientError } from '$lib/server/clientError';
 
 const db = openDatabase();
 
@@ -52,6 +53,28 @@ export interface SiteDataMeta {
   updated_at?: number;
 }
 
+type NewSupportedSite = Omit<SupportedSite, 'id' | 'created_at' | 'updated_at'>;
+type SiteDataMetaUpdate = Partial<Omit<SiteDataMeta, 'id' | 'created_at' | 'updated_at'>>;
+
+const SITE_DATA_META_FIELDS = [
+  'last_fetch_attempt',
+  'last_successful_fetch',
+  'sites_count',
+  'fetch_error',
+] as const;
+
+function toSiteConfigWriteError(error: unknown, fallback: string): Error {
+  if (
+    error &&
+    typeof error === 'object' &&
+    'code' in error &&
+    error.code === 'SQLITE_CONSTRAINT_UNIQUE'
+  ) {
+    return new ClientError('Site pattern already exists', 409, { cause: error });
+  }
+  return new Error(fallback, { cause: error });
+}
+
 class SiteConfigManager {
   private db: Database.Database;
 
@@ -80,16 +103,7 @@ class SiteConfigManager {
       return result.lastInsertRowid as number;
     } catch (error) {
       serverLogger.error('Error creating site config in database:', error);
-
-      if (
-        error &&
-        typeof error === 'object' &&
-        'code' in error &&
-        error.code === 'SQLITE_CONSTRAINT_UNIQUE'
-      ) {
-        throw new Error('Site pattern already exists', { cause: error });
-      }
-      throw new Error('Failed to create site config', { cause: error });
+      throw toSiteConfigWriteError(error, 'Failed to create site config');
     }
   }
 
@@ -154,7 +168,7 @@ class SiteConfigManager {
       return result.changes > 0;
     } catch (error) {
       serverLogger.error('Error updating site config in database:', error);
-      throw new Error('Failed to update site config.', { cause: error });
+      throw toSiteConfigWriteError(error, 'Failed to update site config.');
     }
   }
 
@@ -169,33 +183,41 @@ class SiteConfigManager {
     }
   }
 
-  async upsertSupportedSite(
-    site: Omit<SupportedSite, 'id' | 'created_at' | 'updated_at'>,
-  ): Promise<void> {
+  async replaceSupportedSites(sites: NewSupportedSite[], meta: SiteDataMetaUpdate): Promise<void> {
+    if (sites.length === 0) {
+      throw new Error('Refusing to replace supported sites with an empty list.');
+    }
+
     try {
-      const stmt = this.db.prepare(`
-        INSERT OR REPLACE INTO supported_sites 
-        (name, url, url_pattern, category, capabilities, auth_supported, last_fetched, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 
-          COALESCE((SELECT created_at FROM supported_sites WHERE url = ?), ?), 
-          ?)
-      `);
       const now = getCurrentTimestamp();
-      stmt.run(
-        site.name,
-        site.url,
-        site.url_pattern,
-        site.category,
-        JSON.stringify(site.capabilities),
-        site.auth_supported ? 1 : 0,
-        site.last_fetched,
-        site.url,
-        now,
-        now,
-      );
+      const insert = this.db.prepare(`
+        INSERT INTO supported_sites
+        (name, url, url_pattern, category, capabilities, auth_supported, last_fetched, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+
+      this.db
+        .transaction(() => {
+          this.db.prepare('DELETE FROM supported_sites').run();
+          for (const site of sites) {
+            insert.run(
+              site.name,
+              site.url,
+              site.url_pattern,
+              site.category,
+              JSON.stringify(site.capabilities),
+              site.auth_supported ? 1 : 0,
+              site.last_fetched,
+              now,
+              now,
+            );
+          }
+          this.writeSiteDataMeta(meta);
+        })
+        .immediate();
     } catch (error) {
-      serverLogger.error('Error upserting supported site in database:', error);
-      throw new Error('Failed to update supported site.', { cause: error });
+      serverLogger.error('Error replacing supported sites in database:', error);
+      throw new Error('Failed to replace supported sites.', { cause: error });
     }
   }
 
@@ -233,15 +255,6 @@ class SiteConfigManager {
     }
   }
 
-  async clearSupportedSites(): Promise<void> {
-    try {
-      this.db.prepare('DELETE FROM supported_sites').run();
-    } catch (error) {
-      serverLogger.error('Error clearing supported_sites table:', error);
-      throw new Error('Failed to clear supported sites.', { cause: error });
-    }
-  }
-
   async getSiteDataMeta(): Promise<SiteDataMeta> {
     try {
       const stmt = this.db.prepare('SELECT * FROM site_data_meta WHERE id = 1');
@@ -265,45 +278,41 @@ class SiteConfigManager {
     }
   }
 
-  async updateSiteDataMeta(updates: Partial<SiteDataMeta>): Promise<void> {
+  async updateSiteDataMeta(updates: SiteDataMetaUpdate): Promise<void> {
     try {
-      const now = getCurrentTimestamp();
-      const fields = [];
-      const values = [];
-
-      if (updates.last_fetch_attempt !== undefined) {
-        fields.push('last_fetch_attempt');
-        values.push(updates.last_fetch_attempt);
-      }
-      if (updates.last_successful_fetch !== undefined) {
-        fields.push('last_successful_fetch');
-        values.push(updates.last_successful_fetch);
-      }
-      if (updates.sites_count !== undefined) {
-        fields.push('sites_count');
-        values.push(updates.sites_count);
-      }
-      if (Object.prototype.hasOwnProperty.call(updates, 'fetch_error')) {
-        fields.push('fetch_error');
-        values.push(updates.fetch_error);
-      }
-
-      if (fields.length === 0) {
-        return;
-      }
-
-      const stmt = this.db.prepare(`
-        INSERT OR REPLACE INTO site_data_meta (id, ${fields.join(', ')}, created_at, updated_at)
-        VALUES (1, ${fields.map(() => '?').join(', ')}, 
-          COALESCE((SELECT created_at FROM site_data_meta WHERE id = 1), ?), 
-          ?)
-      `);
-
-      stmt.run(...values, now, now);
+      this.writeSiteDataMeta(updates);
     } catch (error) {
       serverLogger.error('Error updating site data meta in database:', error);
       throw new Error('Failed to update site data meta.', { cause: error });
     }
+  }
+
+  private writeSiteDataMeta(updates: SiteDataMetaUpdate): void {
+    const fields = SITE_DATA_META_FIELDS.filter((field) => Object.hasOwn(updates, field));
+    if (fields.length === 0) {
+      return;
+    }
+
+    const assignments = [...fields, 'updated_at'].map((field) => `${field} = excluded.${field}`);
+    const now = getCurrentTimestamp();
+
+    this.db
+      .prepare(
+        `
+        INSERT INTO site_data_meta
+        (id, last_fetch_attempt, last_successful_fetch, sites_count, fetch_error, created_at, updated_at)
+        VALUES (1, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET ${assignments.join(', ')}
+      `,
+      )
+      .run(
+        updates.last_fetch_attempt ?? 0,
+        updates.last_successful_fetch ?? 0,
+        updates.sites_count ?? 0,
+        updates.fetch_error ?? null,
+        now,
+        now,
+      );
   }
 
   async getCliOptionsForUrl(url: string): Promise<Array<[string, string | number | boolean]>> {

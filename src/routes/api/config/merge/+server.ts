@@ -13,7 +13,7 @@ import { serverLogger as logger } from '$lib/server/logger';
 import { createApiError, createApiResponse, handleApiError } from '$lib/server/api-utils';
 import { parseJson } from '$lib/server/validation/zod';
 import { configMergeSchema } from '$lib/server/validation/config-merge-validation';
-import { readConfigFile, writeConfigFile } from '$lib/server/config-utils';
+import { updateConfigFile } from '$lib/server/config-utils';
 import { mergeIntoConfigText } from '$lib/server/config-merge';
 import { requireUser } from '$lib/server/auth/requireUser';
 import { ProhibitedConfigError } from '$lib/server/validation/exec-policy';
@@ -28,18 +28,18 @@ export const POST: RequestHandler = async ({ request, locals }): Promise<Respons
 
     const { path, value, overwrite } = parseResult.data;
 
-    const { content } = await readConfigFile();
-    const merge = mergeIntoConfigText(content, path, value);
+    const merge = await updateConfigFile((content) => {
+      const merged = mergeIntoConfigText(content, path, value);
+      return { ...merged, text: merged.existed && !overwrite ? null : merged.text };
+    });
 
-    if (merge.existed && !overwrite) {
+    if (merge.text === null) {
       return createApiResponse({
         merged: false,
         exists: true,
         currentValue: merge.currentValue,
       });
     }
-
-    await writeConfigFile(merge.text);
 
     return createApiResponse({
       merged: true,

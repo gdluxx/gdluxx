@@ -23,6 +23,7 @@ export interface FormFailureResult {
 
 export interface ConfigSaveSuccessResult {
   success?: boolean;
+  message?: string;
   transformed?: boolean;
   content?: string;
 }

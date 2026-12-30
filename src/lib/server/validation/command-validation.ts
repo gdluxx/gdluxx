@@ -138,7 +138,3 @@ export function describeFallbackNormalization(
     allLost: false,
   };
 }
-
-export const jobIdSchema: ValidationSchema = {
-  jobId: { required: true, minLength: 1 },
-};

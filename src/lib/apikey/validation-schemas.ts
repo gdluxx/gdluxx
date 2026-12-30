@@ -37,6 +37,7 @@ export const createApiKeySchema = {
     minLength: 1,
     maxLength: API_KEY_VALIDATION.NAME.MAX_LENGTH,
     pattern: /^[a-zA-Z0-9_-]+$/,
+    custom: (value: unknown) => typeof value === 'string',
   },
   expiresAt: {
     custom: (value: unknown) => !value || !Number.isNaN(Date.parse(String(value))),

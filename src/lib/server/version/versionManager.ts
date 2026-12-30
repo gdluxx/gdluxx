@@ -65,7 +65,11 @@ async function ensureDataDir(): Promise<void> {
   }
 }
 
-const settingsManager = createSettingsManager('version', DEFAULT_VERSION_INFO);
+const settingsManager = createSettingsManager('version', DEFAULT_VERSION_INFO, [
+  'current',
+  'latestAvailable',
+  'lastChecked',
+]);
 
 export async function readVersionInfo(): Promise<VersionInfo> {
   try {

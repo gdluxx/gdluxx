@@ -11,7 +11,8 @@
 import type { RequestHandler } from './$types';
 import { serverLogger as logger } from '$lib/server/logger';
 import { deleteApiKey } from '$lib/server/apikey/apiKeyManager';
-import { createApiError, createApiResponse } from '$lib/server/api-utils';
+import { createApiError, createApiResponse, handleApiError } from '$lib/server/api-utils';
+import { ClientError } from '$lib/server/clientError';
 import { requireUser } from '$lib/server/auth/requireUser';
 
 export const DELETE: RequestHandler = async ({ params, locals }): Promise<Response> => {
@@ -30,6 +31,9 @@ export const DELETE: RequestHandler = async ({ params, locals }): Promise<Respon
       deletedKeyId: keyId,
     });
   } catch (error) {
+    if (error instanceof ClientError) {
+      return handleApiError(error);
+    }
     logger.error('Error deleting API key:', error);
     return createApiError('Failed to delete API key', 500);
   }
