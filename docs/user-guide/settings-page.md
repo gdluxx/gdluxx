@@ -92,7 +92,7 @@ extension, scripts, or anything else you dream up).
 3. Set an expiration, or don't
    - No date given: the key expires after 1 year by default
    - Toggle on "Never expires?": the key stays valid until you delete it
-   - Or choose a specific date/time; at most 365 days out
+   - Or choose a specific date/time, from 1 to 365 days out
 4. Click **Generate Key**
 5. **Copy the key immediately** as you'll only see it once
 

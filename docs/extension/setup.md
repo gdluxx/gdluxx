@@ -22,7 +22,7 @@ You'll need an API key from gdluxx. In your gdluxx web interface:
 3. Give it a name (e.g., "Chrome Extension" or "My Browser")
 4. Set an expiration, or don't. Not setting a date means the key expires after 1
    year by default; toggle "Never expires?" for a key that stays valid until you
-   delete it; or choose a specific date up to 365 days out
+   delete it; or choose a specific date, 1 to 365 days out
 5. Click **Create**
 6. Copy the key that appears (you'll only see it once)
 
