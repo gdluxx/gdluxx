@@ -20,6 +20,7 @@ import { openDatabase } from '$lib/server/database';
 import { assertAuthSecretConfigured } from '$lib/server/environment';
 import { migrateApiKeyTable, backfillApiKeyPermissions } from './apiKeyTableMigration';
 import { normalizeBooleanOptionValues } from '$lib/server/optionValueMigration';
+import { migrateExtensionBackups } from '$lib/server/extensionBackupsMigration';
 import { migrateJobsTable } from '$lib/server/jobs/jobsTableMigration';
 import { API_KEY_STATEMENTS } from '$lib/server/apikey/permissions';
 
@@ -79,6 +80,7 @@ try {
     }
 
     migrateApiKeyTable(db);
+    migrateExtensionBackups(db);
     backfillApiKeyPermissions(db);
     normalizeBooleanOptionValues(db);
   } else {

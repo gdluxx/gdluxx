@@ -24,6 +24,7 @@ import {
   subProfileSchema,
   subRuleInputSchema,
 } from '$lib/server/validation/extensionProfiles';
+import { checkKeyOwner } from '$lib/server/extensionProfileChecks';
 import { requireUser } from '$lib/server/auth/requireUser';
 
 const updateSchema = z.object({
@@ -46,8 +47,13 @@ export const PUT: RequestHandler = async ({ request, params, locals }) => {
     }
     const input = parseResult.data;
 
+    const keyError = await checkKeyOwner(apiKeyId, user.id);
+    if (keyError) {
+      return keyError;
+    }
+
     const existing = getSubBackup(apiKeyId);
-    if (!existing?.bundle.profiles[profileId]) {
+    if (!existing || !Object.hasOwn(existing.bundle.profiles, profileId)) {
       return createApiError('Substitution profile not found', 404);
     }
 
@@ -90,8 +96,13 @@ export const DELETE: RequestHandler = async ({ params, locals }) => {
       return createApiError('apiKeyId and profileId are required', 400);
     }
 
+    const keyError = await checkKeyOwner(apiKeyId, user.id);
+    if (keyError) {
+      return keyError;
+    }
+
     const existing = getSubBackup(apiKeyId);
-    if (!existing?.bundle.profiles[profileId]) {
+    if (!existing || !Object.hasOwn(existing.bundle.profiles, profileId)) {
       return createApiResponse({ deleted: false });
     }
 

@@ -8,6 +8,9 @@
  * as published by the Free Software Foundation.
  */
 
+// Same limits the API key plugin uses, both ends included
+export const API_KEY_EXPIRY_DAYS = { MIN: 1, MAX: 365 } as const;
+
 export const API_KEY_VALIDATION = {
   NAME: {
     MAX_LENGTH: 100,
@@ -19,6 +22,7 @@ export const API_KEY_VALIDATION = {
   EXPIRES_AT: {
     INVALID_MESSAGE: 'Expiration date must be a valid date',
     PAST_MESSAGE: 'Expiration date must be in the future',
+    RANGE_MESSAGE: `Expiration date must be between ${API_KEY_EXPIRY_DAYS.MIN} and ${API_KEY_EXPIRY_DAYS.MAX} days from now`,
   },
   SERVER: {
     LOAD_FAILED: 'Failed to load API keys',

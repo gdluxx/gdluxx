@@ -118,7 +118,12 @@ function needsApiKeyTableRebuild(columns: TableColumn[]): boolean {
   const referenceId = getColumn(columns, 'referenceId');
   const configId = getColumn(columns, 'configId');
 
-  return hasColumn(columns, 'userId') || referenceId?.notnull !== 1 || configId?.notnull !== 1;
+  return (
+    hasColumn(columns, 'userId') ||
+    referenceId?.notnull !== 1 ||
+    configId?.notnull !== 1 ||
+    CANONICAL_COLUMNS.some((column) => !hasColumn(columns, column))
+  );
 }
 
 function buildSelectExpression(
@@ -165,6 +170,12 @@ function buildSelectExpression(
   }
 }
 
+function countApiKeyViolations(db: BetterSqlite3.Database): number {
+  return (db.pragma('foreign_key_check') as ForeignKeyCheckRow[]).filter(
+    (row) => row.table === 'apiKey' || row.parent === 'apiKey',
+  ).length;
+}
+
 function rebuildApiKeyTable(db: BetterSqlite3.Database, columns: TableColumn[]): void {
   const referenceColumns = [
     hasColumn(columns, 'referenceId') ? quoteIdentifier('referenceId') : null,
@@ -193,9 +204,12 @@ function rebuildApiKeyTable(db: BetterSqlite3.Database, columns: TableColumn[]):
   )[0]?.foreign_keys;
   const shouldRestoreForeignKeys = previousForeignKeys === 1;
 
+  let existingViolations = 0;
+
   db.pragma('foreign_keys = OFF');
   try {
     db.transaction(() => {
+      existingViolations = countApiKeyViolations(db);
       db.exec('DROP TABLE IF EXISTS apiKey_new');
       db.exec(API_KEY_TABLE_SQL.replace('CREATE TABLE apiKey', 'CREATE TABLE apiKey_new'));
 
@@ -213,19 +227,26 @@ function rebuildApiKeyTable(db: BetterSqlite3.Database, columns: TableColumn[]):
       db.exec('DROP TABLE apiKey');
       db.exec('ALTER TABLE apiKey_new RENAME TO apiKey');
       db.exec(CREATE_API_KEY_INDEXES_SQL);
-    })();
 
-    const foreignKeyErrors = db.pragma('foreign_key_check') as ForeignKeyCheckRow[];
-    if (foreignKeyErrors.length > 0) {
-      throw new Error(
-        `apiKey migration completed with ${foreignKeyErrors.length} foreign key violation(s).`,
-      );
-    }
+      const addedViolations = countApiKeyViolations(db) - existingViolations;
+      if (addedViolations > 0) {
+        throw new Error(
+          `apiKey table migration would add ${addedViolations} foreign key violation(s); rolled back.`,
+        );
+      }
+    })();
   } finally {
     db.exec('DROP TABLE IF EXISTS apiKey_new');
     if (shouldRestoreForeignKeys) {
       db.pragma('foreign_keys = ON');
     }
+  }
+
+  if (existingViolations > 0) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `apiKey table migration found ${existingViolations} existing foreign key violation(s); left as is.`,
+    );
   }
 }
 

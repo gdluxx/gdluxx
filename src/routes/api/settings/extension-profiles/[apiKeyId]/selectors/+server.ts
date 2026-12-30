@@ -26,6 +26,7 @@ import {
   normaliseOrigin,
   normalisePath,
 } from '$lib/extensionProfiles/profileId';
+import { checkKeyOwner, checkNewProfile } from '$lib/server/extensionProfileChecks';
 import { requireUser } from '$lib/server/auth/requireUser';
 
 const profileScopeSchema = z.enum(['host', 'origin', 'path']);
@@ -58,6 +59,11 @@ export const POST: RequestHandler = async ({ request, params, locals }) => {
     }
     const input = parseResult.data;
 
+    const keyError = await checkKeyOwner(apiKeyId, user.id);
+    if (keyError) {
+      return keyError;
+    }
+
     const host = normaliseHost(input.host);
     const origin = input.scope === 'host' ? undefined : normaliseOrigin(input.origin);
     const path = input.scope === 'path' ? (normalisePath(input.path) ?? '/') : undefined;
@@ -66,8 +72,9 @@ export const POST: RequestHandler = async ({ request, params, locals }) => {
     const existing = getProfileBackup(apiKeyId);
     const bundle = existing?.bundle ?? emptyBundle();
 
-    if (bundle.profiles[id]) {
-      return createApiError('A profile with this scope/host/path already exists.', 409);
+    const profileError = checkNewProfile(bundle.profiles, id, host);
+    if (profileError) {
+      return profileError;
     }
 
     const now = Date.now();

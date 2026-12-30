@@ -10,15 +10,14 @@
 
 import { auth } from '$lib/server/auth/better-auth';
 import { serverLogger as logger } from '$lib/server/logger';
-import { deleteProfileBackup } from '$lib/server/extensionProfileBackupManager';
-import { deleteSubBackup } from '$lib/server/extensionSubBackupManager';
 import { sweepCookieFiles } from '$lib/server/cookieFileManager';
+import { API_KEY_EXPIRY_DAYS } from '$lib/apikey/validation-schemas';
 import { API_KEY_STATEMENTS } from './permissions';
 import type { ApiKey } from '$lib/apikey/types';
 import type BetterSqlite3 from 'better-sqlite3';
 import type { RunResult, Statement } from 'better-sqlite3';
 
-export const API_KEY_DEFAULT_EXPIRY_SECONDS = 365 * 24 * 60 * 60;
+export const API_KEY_DEFAULT_EXPIRY_SECONDS = API_KEY_EXPIRY_DAYS.MAX * 24 * 60 * 60;
 
 interface ApiKeyRow {
   id: string;
@@ -64,7 +63,8 @@ export async function createApiKey(
   try {
     const expiresIn =
       expiresAt instanceof Date
-        ? Math.floor((expiresAt.getTime() - Date.now()) / 1000)
+        ? // Rounding down would push a key set to exactly 1 day under the plugin's minimum.
+          Math.ceil((expiresAt.getTime() - Date.now()) / 1000)
         : expiresAt === null
           ? undefined
           : API_KEY_DEFAULT_EXPIRY_SECONDS;
@@ -101,6 +101,9 @@ export async function createApiKey(
   } catch (error) {
     logger.error('Error creating API key:', error);
     throw error;
+  } finally {
+    // The plugin tosses all expired keys whenever a new one gets made.
+    await sweepCookieFiles();
   }
 }
 
@@ -144,9 +147,6 @@ export async function deleteApiKey(keyId: string, userId: string): Promise<void>
     if (result.changes === 0) {
       throw new Error('API key not found');
     }
-
-    deleteProfileBackup(keyId);
-    deleteSubBackup(keyId);
 
     await sweepCookieFiles();
 

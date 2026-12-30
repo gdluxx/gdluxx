@@ -65,6 +65,18 @@ export const init: ServerInit = async () => {
 const publicPageRoutes = new Set(['/auth/login', '/auth/setup']);
 const deniedAuthRoutes = new Set(['/api/auth/change-email', '/api/auth/list-sessions']);
 
+// The plugin's own key routes skip our name, expiry and cleanup rules.
+const API_KEY_PLUGIN_ROUTE = '/api/auth/api-key';
+
+function isDeniedAuthRoute(pathname: string): boolean {
+  const normalized = normalizePathname(pathname);
+  return (
+    deniedAuthRoutes.has(normalized) ||
+    normalized === API_KEY_PLUGIN_ROUTE ||
+    normalized.startsWith(`${API_KEY_PLUGIN_ROUTE}/`)
+  );
+}
+
 const extensionApiRoutes = [
   '/api/extension/external',
   '/api/extension/extraction',
@@ -166,7 +178,7 @@ export const handle: Handle = async ({ event, resolve }) => {
     return new Response(null, { status: 204 });
   }
 
-  if (deniedAuthRoutes.has(normalizePathname(pathname))) {
+  if (isDeniedAuthRoute(pathname)) {
     return json({ error: 'Not found' }, { status: 404 });
   }
 

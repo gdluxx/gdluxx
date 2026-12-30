@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { migrateApiKeyTable } from '../src/lib/server/auth/apiKeyTableMigration';
 
 let db: Database.Database | null = null;
@@ -38,6 +38,7 @@ function indexNames(database: Database.Database): string[] {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   db?.close();
   db = null;
 });
@@ -233,5 +234,63 @@ describe('apiKey table migration', () => {
       'Cannot migrate apiKey table: 1 row(s) have no referenceId or userId value.',
     );
     expect(database.prepare('SELECT COUNT(*) AS count FROM apiKey').get()).toEqual({ count: 1 });
+  });
+
+  test('rolls the whole rebuild back when a key belongs to a missing user', () => {
+    const database = openTestDatabase();
+    database.exec(`
+      CREATE TABLE apiKey (id TEXT PRIMARY KEY, key TEXT NOT NULL, userId TEXT NOT NULL);
+      INSERT INTO apiKey VALUES ('key-1', 'hashed-key', 'ghost');
+    `);
+
+    expect(() => migrateApiKeyTable(database)).toThrow('rolled back');
+
+    expect(tableInfo(database).map((column) => column.name)).toEqual(['id', 'key', 'userId']);
+    expect(database.prepare('SELECT * FROM apiKey').all()).toEqual([
+      { id: 'key-1', key: 'hashed-key', userId: 'ghost' },
+    ]);
+    expect(database.pragma('foreign_keys', { simple: true })).toBe(1);
+  });
+
+  test('a violation that was already there does not block the upgrade', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const database = openTestDatabase();
+    database.pragma('foreign_keys = OFF');
+    database.exec(`
+      CREATE TABLE apiKey (id TEXT PRIMARY KEY, key TEXT NOT NULL, userId TEXT NOT NULL);
+      INSERT INTO apiKey VALUES ('key-1', 'hashed-key', 'user-1');
+      CREATE TABLE extension_extraction_backups (
+        api_key_id TEXT PRIMARY KEY REFERENCES apiKey(id) ON DELETE CASCADE
+      );
+      INSERT INTO extension_extraction_backups VALUES ('gone');
+    `);
+    database.pragma('foreign_keys = ON');
+
+    migrateApiKeyTable(database);
+
+    expect(database.prepare('SELECT id, referenceId FROM apiKey').all()).toEqual([
+      { id: 'key-1', referenceId: 'user-1' },
+    ]);
+  });
+
+  test('rebuilds when some other column is missing', () => {
+    const database = openTestDatabase();
+    migrateApiKeyTable(database);
+    database.exec(`
+      INSERT INTO apiKey (id, key, referenceId, requestCount) VALUES ('key-1', 'hashed-key', 'user-1', 7);
+      ALTER TABLE apiKey DROP COLUMN permissions;
+    `);
+
+    migrateApiKeyTable(database);
+
+    expect(
+      database.prepare('SELECT id, key, referenceId, requestCount, permissions FROM apiKey').get(),
+    ).toEqual({
+      id: 'key-1',
+      key: 'hashed-key',
+      referenceId: 'user-1',
+      requestCount: 7,
+      permissions: null,
+    });
   });
 });

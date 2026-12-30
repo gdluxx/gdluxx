@@ -11,7 +11,6 @@
 import type { RequestHandler } from './$types';
 import { serverLogger as logger } from '$lib/server/logger';
 import { createApiError, createApiResponse, handleApiError } from '$lib/server/api-utils';
-import { listApiKeys } from '$lib/server/apikey';
 import {
   deleteExtractionBackup,
   getExtractionBackup,
@@ -23,8 +22,6 @@ import { parseJson } from '$lib/server/validation/zod';
 import {
   extractionProfileCreateSchema,
   extractionProfileSchema,
-  MAX_PROFILES_PER_HOST,
-  MAX_TOTAL_PROFILES,
   normaliseRuleInputs,
 } from '$lib/server/validation/extensionProfiles';
 import {
@@ -33,6 +30,7 @@ import {
   normaliseOrigin,
   normalisePath,
 } from '$lib/extensionProfiles/profileId';
+import { checkKeyOwner, checkNewProfile } from '$lib/server/extensionProfileChecks';
 import { requireUser } from '$lib/server/auth/requireUser';
 
 function emptyBundle(): ExtractionBundle {
@@ -47,9 +45,9 @@ export const GET: RequestHandler = async ({ params, locals }) => {
       return createApiError('apiKeyId is required', 400);
     }
 
-    const apiKeys = await listApiKeys(user.id);
-    if (!apiKeys.some((k) => k.id === apiKeyId)) {
-      return createApiError('API key not found', 404);
+    const keyError = await checkKeyOwner(apiKeyId, user.id);
+    if (keyError) {
+      return keyError;
     }
 
     const backup = getExtractionBackup(apiKeyId);
@@ -93,9 +91,9 @@ export const POST: RequestHandler = async ({ request, params, locals }) => {
     }
     const input = parseResult.data;
 
-    const apiKeys = await listApiKeys(user.id);
-    if (!apiKeys.some((k) => k.id === apiKeyId)) {
-      return createApiError('API key not found', 404);
+    const keyError = await checkKeyOwner(apiKeyId, user.id);
+    if (keyError) {
+      return keyError;
     }
 
     const host = normaliseHost(input.host);
@@ -106,23 +104,9 @@ export const POST: RequestHandler = async ({ request, params, locals }) => {
     const existing = getExtractionBackup(apiKeyId);
     const bundle = existing?.bundle ?? emptyBundle();
 
-    if (bundle.profiles[id]) {
-      return createApiError('A profile with this scope/host/path already exists.', 409);
-    }
-
-    const profiles = Object.values(bundle.profiles);
-    if (profiles.length >= MAX_TOTAL_PROFILES) {
-      return createApiError(
-        `Backup already holds the maximum of ${MAX_TOTAL_PROFILES} profiles.`,
-        400,
-      );
-    }
-    const hostCount = profiles.filter((p) => p.host === host).length;
-    if (hostCount >= MAX_PROFILES_PER_HOST) {
-      return createApiError(
-        `Host "${host}" already has the maximum of ${MAX_PROFILES_PER_HOST} profiles.`,
-        400,
-      );
+    const profileError = checkNewProfile(bundle.profiles, id, host);
+    if (profileError) {
+      return profileError;
     }
 
     const now = Date.now();
@@ -174,9 +158,9 @@ export const DELETE: RequestHandler = async ({ params, locals }) => {
       return createApiError('apiKeyId is required', 400);
     }
 
-    const apiKeys = await listApiKeys(user.id);
-    if (!apiKeys.some((k) => k.id === apiKeyId)) {
-      return createApiError('API key not found', 404);
+    const keyError = await checkKeyOwner(apiKeyId, user.id);
+    if (keyError) {
+      return keyError;
     }
 
     const deleted = deleteExtractionBackup(apiKeyId);

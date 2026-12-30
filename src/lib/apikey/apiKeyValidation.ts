@@ -8,7 +8,9 @@
  * as published by the Free Software Foundation.
  */
 
-import { API_KEY_VALIDATION } from './validation-schemas';
+import { API_KEY_EXPIRY_DAYS, API_KEY_VALIDATION } from './validation-schemas';
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export function validateApiKeyName(name: string): string | null {
   const trimmed = (name || '').trim();
@@ -32,8 +34,15 @@ export function validateExpirationDate(expiresAt?: string): string | null {
   if (Number.isNaN(ms)) {
     return API_KEY_VALIDATION.EXPIRES_AT.INVALID_MESSAGE;
   }
-  if (ms <= Date.now()) {
+  const remaining = ms - Date.now();
+  if (remaining <= 0) {
     return API_KEY_VALIDATION.EXPIRES_AT.PAST_MESSAGE;
+  }
+  if (
+    remaining < API_KEY_EXPIRY_DAYS.MIN * MS_PER_DAY ||
+    remaining > API_KEY_EXPIRY_DAYS.MAX * MS_PER_DAY
+  ) {
+    return API_KEY_VALIDATION.EXPIRES_AT.RANGE_MESSAGE;
   }
   return null;
 }
@@ -42,4 +51,4 @@ export function validateApiKeyInput(name: string, expiresAt?: string): string | 
   return validateApiKeyName(name) || validateExpirationDate(expiresAt);
 }
 
-export { API_KEY_VALIDATION } from './validation-schemas';
+export { API_KEY_EXPIRY_DAYS, API_KEY_VALIDATION } from './validation-schemas';

@@ -10,6 +10,7 @@
 
 import { auth } from './better-auth';
 import { serverLogger as logger } from '$lib/server/logger';
+import { sweepCookieFiles } from '$lib/server/cookieFileManager';
 import { API_KEY_STATEMENTS } from '$lib/server/apikey/permissions';
 
 export interface AuthResult {
@@ -47,6 +48,11 @@ export async function validateApiKey(providedKey: unknown): Promise<AuthResult> 
           userId: result.key.referenceId,
         },
       };
+    }
+
+    // The plugin has already deleted the expired key by now, backups included.
+    if (result.error?.code === 'KEY_EXPIRED') {
+      await sweepCookieFiles();
     }
 
     logger.warn('Invalid API key attempt');

@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS job_outputs (
 
 /* EXTENSION_PROFILE_BACKUPS */
 CREATE TABLE IF NOT EXISTS extension_profile_backups (
-    api_key_id TEXT PRIMARY KEY,
+    api_key_id TEXT PRIMARY KEY REFERENCES apiKey(id) ON DELETE CASCADE,
     bundle_json TEXT NOT NULL,
     profile_count INTEGER NOT NULL DEFAULT 0,
     synced_by TEXT,
@@ -138,7 +138,7 @@ CREATE TABLE IF NOT EXISTS extension_profile_backups (
 
 /* EXTENSION_SUB_BACKUPS */
 CREATE TABLE IF NOT EXISTS extension_sub_backups (
-    api_key_id TEXT PRIMARY KEY,
+    api_key_id TEXT PRIMARY KEY REFERENCES apiKey(id) ON DELETE CASCADE,
     bundle_json TEXT NOT NULL,
     profile_count INTEGER NOT NULL DEFAULT 0,
     synced_by TEXT,

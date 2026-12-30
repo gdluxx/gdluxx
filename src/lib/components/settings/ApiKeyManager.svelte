@@ -13,7 +13,12 @@
   import { clientLogger as logger } from '$lib/client/logger';
   import { Button, Info, ConfirmModal, Toggle, EmptyState, Chip, Field } from '$lib/components/ui';
   import { Icon } from '$lib/components/index';
-  import { API_KEY_VALIDATION, validateApiKeyInput, type ApiKey } from '$lib/apikey';
+  import {
+    API_KEY_EXPIRY_DAYS,
+    API_KEY_VALIDATION,
+    validateApiKeyInput,
+    type ApiKey,
+  } from '$lib/apikey';
   import { formatRelativeTime } from '$lib/utils/relativeTime';
   import {
     type ApiKeyCreateSuccessResult,
@@ -33,6 +38,7 @@
   const { initialData }: { initialData: InitialData } = $props();
 
   const DEFAULT_EXPIRY_DAYS = 90;
+  const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
   type SortKey = 'createdAt' | 'lastUsedAt';
   type SortDir = 'asc' | 'desc';
@@ -84,12 +90,18 @@
   }
 
   function computeDefaultExpiresAt(): string {
-    const msPerDay = 24 * 60 * 60 * 1000;
-    return toLocalDatetimeInputValue(new Date(Date.now() + DEFAULT_EXPIRY_DAYS * msPerDay));
+    return toLocalDatetimeInputValue(new Date(Date.now() + DEFAULT_EXPIRY_DAYS * MS_PER_DAY));
   }
 
   function computeMinExpiresAt(): string {
-    return toLocalDatetimeInputValue(new Date(Date.now() + 60000));
+    // The extra minute makes up for the seconds the input drops.
+    return toLocalDatetimeInputValue(
+      new Date(Date.now() + API_KEY_EXPIRY_DAYS.MIN * MS_PER_DAY + 60000),
+    );
+  }
+
+  function computeMaxExpiresAt(): string {
+    return toLocalDatetimeInputValue(new Date(Date.now() + API_KEY_EXPIRY_DAYS.MAX * MS_PER_DAY));
   }
 
   function resetCreateForm(): void {
@@ -384,7 +396,7 @@
                       <Field
                         label="Expires"
                         id="expiresAt"
-                        description="Defaults to 90 days from now; adjust as needed."
+                        description="Defaults to 90 days from now; pick anything from 1 to 365 days."
                       >
                         {#snippet control({ id, describedBy })}
                           <input
@@ -393,6 +405,7 @@
                             name="expiresAt"
                             bind:value={expirationDate}
                             min={computeMinExpiresAt()}
+                            max={computeMaxExpiresAt()}
                             class="form-input h-10"
                             aria-describedby={describedBy}
                           />

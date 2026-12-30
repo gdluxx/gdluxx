@@ -22,6 +22,7 @@ import {
   extractionProfileUpdateSchema,
   normaliseRuleInputs,
 } from '$lib/server/validation/extensionProfiles';
+import { checkKeyOwner } from '$lib/server/extensionProfileChecks';
 import { requireUser } from '$lib/server/auth/requireUser';
 
 export const PUT: RequestHandler = async ({ request, params, locals }) => {
@@ -38,8 +39,13 @@ export const PUT: RequestHandler = async ({ request, params, locals }) => {
     }
     const input = parseResult.data;
 
+    const keyError = await checkKeyOwner(apiKeyId, user.id);
+    if (keyError) {
+      return keyError;
+    }
+
     const existing = getExtractionBackup(apiKeyId);
-    if (!existing?.bundle.profiles[profileId]) {
+    if (!existing || !Object.hasOwn(existing.bundle.profiles, profileId)) {
       return createApiError('Extraction profile not found', 404);
     }
 
@@ -87,8 +93,13 @@ export const DELETE: RequestHandler = async ({ params, locals }) => {
       return createApiError('apiKeyId and profileId are required', 400);
     }
 
+    const keyError = await checkKeyOwner(apiKeyId, user.id);
+    if (keyError) {
+      return keyError;
+    }
+
     const existing = getExtractionBackup(apiKeyId);
-    if (!existing?.bundle.profiles[profileId]) {
+    if (!existing || !Object.hasOwn(existing.bundle.profiles, profileId)) {
       return createApiResponse({ deleted: false });
     }
 

@@ -107,6 +107,30 @@ describe('route classification (REM-011: startsWith over-matching, denylist norm
     }
   });
 
+  test.each([
+    '/api/auth/api-key',
+    '/api/auth/api-key/',
+    '/api/auth/api-key/create',
+    '/api/auth/api-key/list',
+    '/api/auth//api-key//delete',
+    '/api/auth%2Fapi-key%2Fupdate',
+    '/api/auth/api%2Dkey/create',
+  ])('the API key plugin route %s is blocked', async (pathname) => {
+    const resolve = vi.fn(async () => new Response('ok'));
+    const response = (await handle({ event: makeEvent(pathname), resolve } as never)) as Response;
+
+    expect(response.status).toBe(404);
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  test('other auth routes still get through', async () => {
+    for (const pathname of ['/api/auth/get-session', '/api/auth/api-keys']) {
+      const resolve = vi.fn(async () => new Response('ok'));
+      await handle({ event: makeEvent(pathname), resolve } as never);
+      expect(resolve).toHaveBeenCalledOnce();
+    }
+  });
+
   test('extension route OPTIONS request from an allowed scheme receives CORS headers', async () => {
     const event = {
       url: new URL('http://localhost/api/extension/ping'),

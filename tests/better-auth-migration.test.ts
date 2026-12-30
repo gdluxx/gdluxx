@@ -128,6 +128,30 @@ describe('better-auth startup migration (REM-003: fatal, non-destructive migrati
     ]);
   });
 
+  test('old selector and substitution backups get linked to their keys on boot', async () => {
+    vi.resetModules();
+    const db = new Database(':memory:');
+    disableClose(db);
+    db.exec(`
+      CREATE TABLE extension_profile_backups (
+        api_key_id TEXT PRIMARY KEY, bundle_json TEXT NOT NULL,
+        profile_count INTEGER NOT NULL DEFAULT 0, synced_by TEXT,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+      );
+      INSERT INTO extension_profile_backups VALUES ('gone', '{}', 0, NULL, 1, 1);
+    `);
+    currentDb = db;
+
+    await import('$lib/server/auth/better-auth');
+
+    expect(db.prepare('SELECT * FROM extension_profile_backups').all()).toEqual([]);
+    for (const table of ['extension_profile_backups', 'extension_sub_backups']) {
+      expect(db.pragma(`foreign_key_list(${table})`)).toMatchObject([
+        { table: 'apiKey', from: 'api_key_id', on_delete: 'CASCADE' },
+      ]);
+    }
+  });
+
   test('REM-003: legacy pre-token db — user/account rows survive import', async () => {
     vi.resetModules();
     const db = new Database(':memory:');
