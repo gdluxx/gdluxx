@@ -48,6 +48,44 @@ export async function readValues(keys: string[]): Promise<Record<string, unknown
   return await storage.get(keys);
 }
 
+export type StoredRead<T> =
+  | { state: 'absent' }
+  | { state: 'valid'; value: T }
+  | { state: 'malformed' }
+  | { state: 'failed'; error: unknown };
+
+/** `parse` returns null for a shape it doesn't recognize. */
+export async function readStored<T>(
+  key: string,
+  parse: (value: unknown) => T | null,
+): Promise<StoredRead<T>> {
+  try {
+    const stored = (await readValues([key]))[key];
+    if (stored === undefined || stored === null) return { state: 'absent' };
+    const value = parse(stored);
+    return value === null ? { state: 'malformed' } : { state: 'valid', value };
+  } catch (error) {
+    return { state: 'failed', error };
+  }
+}
+
+/** Throws unless the key is absent or valid, so a bad read can't be saved back as empty data. */
+export async function readForUpdate<T>(
+  key: string,
+  parse: (value: unknown) => T | null,
+  fallback: T,
+): Promise<T> {
+  const read = await readStored(key, parse);
+  if (read.state === 'valid') return read.value;
+  if (read.state === 'absent') return fallback;
+  throw new Error(
+    `Stored data for "${key}" is ${read.state === 'failed' ? 'unavailable' : 'damaged'}`,
+    {
+      cause: read.state === 'failed' ? read.error : undefined,
+    },
+  );
+}
+
 export async function setValues(items: Record<string, unknown>): Promise<void> {
   if (!storage) {
     // No-op - dev modal

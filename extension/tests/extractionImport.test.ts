@@ -10,6 +10,7 @@
 
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { resetMockBrowser } from './support/mockBrowser';
+import { connectBackground } from './support/background';
 import strippedBundleFixture from '../../tests/fixtures/previous-release/extraction-bundle.stripped.json';
 import type { ExtractionBundle, ExtractionProfile } from '#src/content/types';
 
@@ -20,6 +21,7 @@ async function loadStore() {
 
 beforeEach(async () => {
   await resetMockBrowser();
+  connectBackground();
 });
 
 describe('planExtractionImport / applyExtractionImportPlan against the v0.11.0 stripped fixture', () => {

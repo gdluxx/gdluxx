@@ -15,6 +15,7 @@
 
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { getMockBrowser, resetMockBrowser } from './support/mockBrowser';
+import { connectBackground } from './support/background';
 import legacyBareBundle from '../../tests/fixtures/profile-import/legacy-bare-bundle.json';
 import serverCombined from '../../tests/fixtures/profile-import/server-combined.json';
 import extensionCombined from '../../tests/fixtures/profile-import/extension-combined.json';
@@ -34,6 +35,7 @@ type Store = Awaited<ReturnType<typeof loadStore>>;
 
 beforeEach(async () => {
   await resetMockBrowser();
+  connectBackground();
 });
 
 /* helpers */
@@ -287,6 +289,17 @@ describe('stored-bundle version and unreadable storage (cases 14d-14g, C8)', () 
     expect(status.degraded).toBe(true);
     expect(status.error).toBe(store.UNREADABLE_BUNDLE_MESSAGE);
 
+    expect(status.resettable).toBe(true);
+
+    await expect(
+      store.saveExtractionProfile({
+        scope: 'host',
+        host: 'example.com',
+        extraction: { mode: 'range', startSelector: '#a', endSelector: '#b' },
+        rules: [],
+        applyToPreview: false,
+      }),
+    ).rejects.toThrow(store.UNREADABLE_BUNDLE_MESSAGE);
     expect(storedBundle()).toEqual(unrecognized);
   });
 
@@ -301,13 +314,10 @@ describe('stored-bundle version and unreadable storage (cases 14d-14g, C8)', () 
     expect(storedBundle()).toEqual(readable);
   });
 
-  test('case 14g: an absent bundle is the one case that may write on load', async () => {
+  test('case 14g: reading an absent bundle writes nothing', async () => {
     const store = await loadStore();
     expect(await store.loadExtractionProfiles()).toEqual([]);
-
-    const dump = getMockBrowser().storage.local.dump();
-    expect(dump[STORAGE_KEY]).toEqual({ version: 1, profiles: {} });
-    expect(dump[VERSION_KEY]).toBe(1);
+    expect(getMockBrowser().storage.local.dump()).toEqual({});
   });
 
   test('a read failure degrades without writing', async () => {
@@ -475,7 +485,7 @@ describe('targeted-config representation (cases 19-19e, C5)', () => {
     });
   });
 
-  test('case 19e: an already-stored invalid profile is repaired on load without bumping updatedAt', async () => {
+  test('case 19e: an already-stored invalid profile is repaired without bumping updatedAt', async () => {
     await seed({
       [STORAGE_KEY]: {
         version: 1,
@@ -504,6 +514,7 @@ describe('targeted-config representation (cases 19-19e, C5)', () => {
     // newerWins comparison against an identical remote copy
     expect(repaired.updatedAt).toBe(12_345);
 
+    await store.renameExtractionProfile('host::example.com', 'saved');
     const persisted = storedBundle() as ExtractionBundle;
     expect(persisted.profiles['host::example.com'].extraction).toEqual(repaired.extraction);
   });
@@ -583,7 +594,7 @@ describe('capacity is a rejection, never a deletion (cases 20, 20c, 21, C6)', ()
 });
 
 describe('an import is not applied until storage accepts it (case 26, R1-C)', () => {
-  test('a failed write leaves the old cache active and reports no success', async () => {
+  test('a failed write keeps the old profiles and reports no success', async () => {
     const store = await loadStore();
     await store.saveExtractionProfile({
       scope: 'host',
@@ -610,7 +621,6 @@ describe('an import is not applied until storage accepts it (case 26, R1-C)', ()
       expect((await store.loadExtractionProfiles()).map((p) => p.id)).toEqual([
         'host::kept.example',
       ]);
-      expect((await store.getExtractionStorageStatus()).degraded).toBe(true);
     } finally {
       local.set = realSet;
     }

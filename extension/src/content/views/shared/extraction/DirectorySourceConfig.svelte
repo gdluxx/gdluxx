@@ -23,18 +23,22 @@
 
   type DirectoryVia = 'off' | 'selector';
 
-  const via = $derived<DirectoryVia>(directorySource ? 'selector' : 'off');
-  const selector = $derived(directorySource?.selector ?? '');
-  const attr = $derived(directorySource?.attr ?? '');
-  const pattern = $derived(directorySource?.transform?.pattern ?? '');
+  // Holds settings that don't have a selector yet, so they never get saved half done
+  let incomplete = $state<DirectorySource | null>(null);
+
+  const current = $derived(directorySource ?? incomplete);
+  const via = $derived<DirectoryVia>(current ? 'selector' : 'off');
+  const selector = $derived(current?.selector ?? '');
+  const attr = $derived(current?.attr ?? '');
+  const pattern = $derived(current?.transform?.pattern ?? '');
 
   let selectorError = $state('');
   let transformError = $state('');
   let draftReplacement = $state('');
   let draftFlags = $state('');
 
-  const replacement = $derived(directorySource?.transform?.replacement ?? draftReplacement);
-  const flags = $derived(directorySource?.transform?.flags ?? draftFlags);
+  const replacement = $derived(current?.transform?.replacement ?? draftReplacement);
+  const flags = $derived(current?.transform?.flags ?? draftFlags);
 
   const preview = $derived.by(() => {
     if (!directorySource || !selector.trim()) return null;
@@ -49,33 +53,41 @@
     attr: string;
     transform?: DirectorySource['transform'];
   }) {
-    ondirectorysourcechange?.({
+    const source: DirectorySource = {
       via: 'selector',
       selector: next.selector,
       attr: next.attr.trim() || undefined,
       transform: next.transform,
-    });
+    };
+    if (source.selector.trim()) {
+      incomplete = null;
+      ondirectorysourcechange?.(source);
+      return;
+    }
+    incomplete = source;
+    if (directorySource) ondirectorysourcechange?.(undefined);
   }
 
   function setVia(next: DirectoryVia) {
     selectorError = '';
     transformError = '';
     if (next === 'off') {
+      incomplete = null;
       ondirectorysourcechange?.(null);
       return;
     }
-    emit({ selector: '', attr: '' });
+    if (via === 'off') emit({ selector: '', attr: '' });
   }
 
   function handleSelectorInput(e: Event) {
     const value = (e.target as HTMLInputElement).value;
     selectorError = validateSelector(value);
-    emit({ selector: value, attr, transform: directorySource?.transform });
+    emit({ selector: value, attr, transform: current?.transform });
   }
 
   function handleAttrInput(e: Event) {
     const value = (e.target as HTMLInputElement).value;
-    emit({ selector, attr: value, transform: directorySource?.transform });
+    emit({ selector, attr: value, transform: current?.transform });
   }
 
   function emitTransform(next: { pattern?: string; replacement?: string; flags?: string }) {

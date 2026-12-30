@@ -11,6 +11,7 @@
 import { SvelteDate, SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { toastStore } from '#stores/toast';
 import type {
+  ActiveExtractionConfig,
   DirectorySource,
   ExtractionConfig,
   ExtractionProfile,
@@ -20,7 +21,6 @@ import type {
 } from '#src/content/types';
 import {
   applyExtractionImportPlan,
-  BundleVersionTooNewError,
   buildProfileId,
   clearDraftConfig,
   clearExtractionProfiles,
@@ -40,9 +40,7 @@ import {
   normaliseExtractionConfig,
   normaliseImportPayload,
   planExtractionImport,
-  ProfileCapacityError,
-  ProfileHostMissingError,
-  ProfileRuleLimitError,
+  ProfileError,
   type ExtractionImportApplyResult,
   type ExtractionImportPlan,
   loadDraftConfig,
@@ -51,6 +49,7 @@ import {
   MAX_RULES_PER_PROFILE,
   persistDraftConfig,
   renameExtractionProfile,
+  resetExtractionProfiles,
   resolveScopeParts,
   saveExtractionProfile,
   saveGalleryDefaults,
@@ -71,6 +70,7 @@ import {
 } from '#utils/messaging';
 import {
   createSyncId,
+  nextRevision,
   publishExtractionConfigChange,
   subscribeExtractionConfigChange,
 } from '#utils/extractionProfileSync';
@@ -108,6 +108,7 @@ interface ApplySubstitutionOptions {
 export function createExtractionProfileStore() {
   const syncId = createSyncId();
   let lastPersistedJson: string | null = null;
+  let lastRevision = 0;
 
   // Active config state
   let extraction = $state<ExtractionConfig>({ ...DEFAULT_EXTRACTION_CONFIG });
@@ -141,6 +142,7 @@ export function createExtractionProfileStore() {
   let profileNameDrafts = $state<Record<string, string>>({});
   let statusMessage = $state<string | null>(null);
   let storageWarning = $state<string | null>(null);
+  let storageResettable = $state(false);
 
   // Import/export state
   let importText = $state('');
@@ -244,6 +246,10 @@ export function createExtractionProfileStore() {
     return profile.host;
   }
 
+  function userMessage(error: unknown, fallback: string): string {
+    return error instanceof ProfileError ? error.message : fallback;
+  }
+
   function plural(count: number, word: string): string {
     return `${count} ${word}${count === 1 ? '' : 's'}`;
   }
@@ -256,6 +262,9 @@ export function createExtractionProfileStore() {
     if (result.skippedOlder > 0) {
       parts.push(`${plural(result.skippedOlder, 'profile')} already up to date`);
     }
+    if (result.skippedDuplicate > 0) {
+      parts.push(`${plural(result.skippedDuplicate, 'duplicate')} skipped`);
+    }
     return parts.length > 0 ? `${parts.join(', ')}.` : 'The file contained no usable profiles.';
   }
 
@@ -263,6 +272,9 @@ export function createExtractionProfileStore() {
     const parts = [`${result.added} added`, `${result.overwritten} updated`];
     if (result.skippedInvalid > 0) parts.push(`${result.skippedInvalid} skipped as invalid`);
     if (result.skippedOlder > 0) parts.push(`${result.skippedOlder} already up to date`);
+    if (result.skippedDuplicate > 0) {
+      parts.push(`${plural(result.skippedDuplicate, 'duplicate')} skipped`);
+    }
     if (result.mergedFields > 0) {
       parts.push(`${plural(result.mergedFields, 'local field value')} kept`);
     }
@@ -509,11 +521,7 @@ export function createExtractionProfileStore() {
       toastStore.success('Saved extraction profile for this site.');
     } catch (error) {
       console.error('Failed to save extraction profile', error);
-      toastStore.error(
-        error instanceof ProfileRuleLimitError || error instanceof ProfileHostMissingError
-          ? error.message
-          : 'Failed to save extraction profile.',
-      );
+      toastStore.error(userMessage(error, 'Failed to save extraction profile.'));
     } finally {
       isSaving = false;
     }
@@ -540,7 +548,7 @@ export function createExtractionProfileStore() {
       await loadAllProfilesInternal();
     } catch (error) {
       console.error('Failed to delete extraction profile', error);
-      toastStore.error('Failed to delete extraction profile.');
+      toastStore.error(userMessage(error, 'Failed to delete extraction profile.'));
     }
   }
 
@@ -564,7 +572,7 @@ export function createExtractionProfileStore() {
       await loadAllProfilesInternal();
     } catch (error) {
       console.error('Failed to delete extraction profile by id', error);
-      toastStore.error('Failed to delete extraction profile.');
+      toastStore.error(userMessage(error, 'Failed to delete extraction profile.'));
     }
   }
 
@@ -607,7 +615,7 @@ export function createExtractionProfileStore() {
       await loadAllProfilesInternal();
     } catch (error) {
       console.error('Failed to rename extraction profile', error);
-      toastStore.error('Failed to rename extraction profile.');
+      toastStore.error(userMessage(error, 'Failed to rename extraction profile.'));
     }
   }
 
@@ -651,7 +659,7 @@ export function createExtractionProfileStore() {
       toastStore.success('Exported extraction profiles.');
     } catch (error) {
       console.error('Failed to export extraction profiles', error);
-      toastStore.error('Failed to export extraction profiles.');
+      toastStore.error(userMessage(error, 'Failed to export extraction profiles.'));
     } finally {
       isExporting = false;
     }
@@ -682,22 +690,22 @@ export function createExtractionProfileStore() {
       console.error('Failed to import extraction profiles', error);
       importError =
         error instanceof Error ? error.message : 'Unknown error while importing profiles';
-      toastStore.error(
-        error instanceof BundleVersionTooNewError || error instanceof ProfileCapacityError
-          ? error.message
-          : 'Failed to import extraction profiles.',
-      );
+      toastStore.error(userMessage(error, 'Failed to import extraction profiles.'));
     } finally {
       isImporting = false;
     }
   }
 
-  async function clearProfiles(): Promise<void> {
+  async function emptyLocalProfiles(
+    question: string,
+    empty: () => Promise<void>,
+    messages: { done: string; failed: string },
+  ): Promise<void> {
     if (isClearing) return;
-    if (!confirm('Clear all saved extraction profiles?')) return;
+    if (!confirm(question)) return;
     isClearing = true;
     try {
-      await clearExtractionProfiles();
+      await empty();
       activeProfileId = null;
       activeProfile = null;
       statusMessage = null;
@@ -705,15 +713,32 @@ export function createExtractionProfileStore() {
       const cleared = new SvelteSet<string>();
       setIgnored(cleared);
       persistIgnoredExtractionProfileIds(cleared);
-      toastStore.success('Cleared all saved extraction profiles.');
-      await refreshHostProfiles(currentUrl);
-      await loadAllProfilesInternal();
+      toastStore.success(messages.done);
     } catch (error) {
-      console.error('Failed to clear extraction profiles', error);
-      toastStore.error('Failed to clear extraction profiles.');
+      console.error(messages.failed, error);
+      toastStore.error(userMessage(error, messages.failed));
     } finally {
       isClearing = false;
     }
+    await refreshAllProfiles();
+  }
+
+  function clearProfiles(): Promise<void> {
+    return emptyLocalProfiles('Clear all saved extraction profiles?', clearExtractionProfiles, {
+      done: 'Cleared all saved extraction profiles.',
+      failed: 'Failed to clear extraction profiles.',
+    });
+  }
+
+  function resetProfiles(): Promise<void> {
+    return emptyLocalProfiles(
+      'Reset local extraction profiles? The unreadable data will be erased and cannot be recovered.',
+      resetExtractionProfiles,
+      {
+        done: 'Reset local extraction profiles.',
+        failed: 'Failed to reset extraction profiles.',
+      },
+    );
   }
 
   // URL modification (substitution)
@@ -994,6 +1019,19 @@ export function createExtractionProfileStore() {
     }
   }
 
+  async function confirmEmptyBackup(): Promise<boolean> {
+    const remote = await fetchExtractionBackup();
+    if (!remote.success || !remote.data) {
+      toastStore.error(remote.error ?? 'Failed to check the existing backup on gdluxx.');
+      return false;
+    }
+    const { hasBackup, profileCount } = remote.data;
+    if (!hasBackup || profileCount === 0) return true;
+    return confirm(
+      `You have no saved extraction profiles here, but the backup on gdluxx has ${plural(profileCount, 'profile')}. Replace it with an empty backup?`,
+    );
+  }
+
   async function backupToRemote(): Promise<void> {
     if (backupLoading) {
       toastStore.warning('Remote operation already in progress');
@@ -1004,6 +1042,7 @@ export function createExtractionProfileStore() {
     try {
       await refreshFieldSupportWarning();
       const bundle = await exportExtractionProfiles();
+      if (Object.keys(bundle.profiles).length === 0 && !(await confirmEmptyBackup())) return;
       const res = await saveExtractionBackup(bundle);
       if (res.success && res.data) {
         setRemoteMeta(res.data);
@@ -1015,7 +1054,7 @@ export function createExtractionProfileStore() {
       }
     } catch (error) {
       console.error('Failed to backup extraction profiles to gdluxx', error);
-      toastStore.error('Failed to backup extraction profiles to gdluxx.');
+      toastStore.error(userMessage(error, 'Failed to backup extraction profiles to gdluxx.'));
     } finally {
       backupLoading = false;
     }
@@ -1042,7 +1081,7 @@ export function createExtractionProfileStore() {
       }
       const plan = await planExtractionImport(res.data.bundle, { newerWins: true });
       if (plan.toAdd.length + plan.toOverwrite.length === 0) {
-        const skipped = plan.skippedOlder + plan.skippedInvalid;
+        const skipped = plan.skippedOlder + plan.skippedInvalid + plan.skippedDuplicate;
         toastStore.info(
           `Local profiles already up to date (${skipped} remote profile${skipped === 1 ? '' : 's'} skipped).`,
         );
@@ -1052,11 +1091,7 @@ export function createExtractionProfileStore() {
       pendingRestore = { plan };
     } catch (error) {
       console.error('Failed to restore extraction profiles from gdluxx', error);
-      toastStore.error(
-        error instanceof BundleVersionTooNewError
-          ? error.message
-          : 'Failed to restore extraction profiles from gdluxx.',
-      );
+      toastStore.error(userMessage(error, 'Failed to restore extraction profiles from gdluxx.'));
     } finally {
       backupLoading = false;
     }
@@ -1068,7 +1103,7 @@ export function createExtractionProfileStore() {
     backupLoading = true;
     try {
       const applied = await applyExtractionImportPlan(plan);
-      const skipped = applied.skippedOlder + applied.skippedInvalid;
+      const skipped = applied.skippedOlder + applied.skippedInvalid + applied.skippedDuplicate;
       const mergedNote =
         applied.mergedFields > 0
           ? `, ${applied.mergedFields} local field value${applied.mergedFields === 1 ? '' : 's'} kept`
@@ -1080,11 +1115,7 @@ export function createExtractionProfileStore() {
       await loadAllProfilesInternal();
     } catch (error) {
       console.error('Failed to restore extraction profiles from gdluxx', error);
-      toastStore.error(
-        error instanceof ProfileCapacityError
-          ? error.message
-          : 'Failed to restore extraction profiles from gdluxx.',
-      );
+      toastStore.error(userMessage(error, 'Failed to restore extraction profiles from gdluxx.'));
     } finally {
       pendingRestore = null;
       backupLoading = false;
@@ -1154,37 +1185,41 @@ export function createExtractionProfileStore() {
         drafts[profile.id] = profile.name ?? '';
       }
       profileNameDrafts = drafts;
+      storageWarning = null;
+      storageResettable = false;
     } catch (error) {
       console.error('Failed to load extraction profiles', error);
       allProfiles = [];
       profileNameDrafts = {};
+      const status = await getExtractionStorageStatus();
+      storageWarning = status.error ?? null;
+      storageResettable = status.resettable;
     }
   }
 
+  function currentDraft(): ActiveExtractionConfig {
+    return { extraction, rules, applyToPreview, directorySource, accumulate };
+  }
+
+  // Remembers what was loaded so the draft effect doesn't save it straight back
+  function adoptDraft(draft: ActiveExtractionConfig): void {
+    extraction = draft.extraction;
+    rules = draft.rules.slice().sort((a, b) => a.order - b.order);
+    applyToPreview = draft.applyToPreview;
+    directorySource = draft.directorySource;
+    accumulate = draft.accumulate === true;
+    lastPersistedJson = JSON.stringify(currentDraft());
+  }
+
   async function loadDraftForHost(host: string): Promise<void> {
-    try {
-      const draft = host ? await loadDraftConfig(host) : null;
-      if (draft) {
-        extraction = draft.extraction;
-        rules = draft.rules.slice().sort((a, b) => a.order - b.order);
-        applyToPreview = draft.applyToPreview;
-        directorySource = draft.directorySource;
-        accumulate = draft.accumulate === true;
-      } else {
-        extraction = { ...DEFAULT_EXTRACTION_CONFIG };
-        rules = [createSubRule('', '', 'g', 0)];
-        applyToPreview = false;
-        directorySource = undefined;
-        accumulate = false;
-      }
-    } catch (error) {
-      console.error('Failed to load extraction draft for host', error);
-      extraction = { ...DEFAULT_EXTRACTION_CONFIG };
-      rules = [createSubRule('', '', 'g', 0)];
-      applyToPreview = false;
-      directorySource = undefined;
-      accumulate = false;
-    }
+    const draft = await loadDraftConfig(host);
+    adoptDraft(
+      draft ?? {
+        extraction: { ...DEFAULT_EXTRACTION_CONFIG },
+        rules: [createSubRule('', '', 'g', 0)],
+        applyToPreview: false,
+      },
+    );
   }
 
   async function autoApplyMatchingProfile(): Promise<void> {
@@ -1255,16 +1290,6 @@ export function createExtractionProfileStore() {
         // keep default
       }
 
-      // Check storage status
-      try {
-        const status = await getExtractionStorageStatus();
-        storageWarning = status.degraded
-          ? (status.error ?? 'Extraction profile storage degraded')
-          : null;
-      } catch {
-        storageWarning = 'Extraction profile storage unavailable';
-      }
-
       // Load ignored IDs
       const ignored = readIgnoredExtractionProfileIds();
       setIgnored(ignored);
@@ -1281,6 +1306,7 @@ export function createExtractionProfileStore() {
   }
 
   async function refreshAllProfiles(): Promise<void> {
+    await refreshHostProfiles(currentUrl);
     await loadAllProfilesInternal();
   }
 
@@ -1288,16 +1314,18 @@ export function createExtractionProfileStore() {
 
   $effect(() => {
     if (!configLoaded || !draftHost) return;
-    const payload = { extraction, rules, applyToPreview, directorySource, accumulate };
-    const json = JSON.stringify(payload);
+    const config = $state.snapshot(currentDraft()) as ActiveExtractionConfig;
+    const json = JSON.stringify(config);
     if (json === lastPersistedJson) return;
     const host = draftHost;
+    const revision = nextRevision();
     lastPersistedJson = json;
-    persistDraftConfig(host, payload)
-      .then(() => publishExtractionConfigChange(syncId, host))
+    lastRevision = revision;
+    persistDraftConfig(host, config)
       .catch((error) => {
         console.error('Failed to persist extraction draft', error);
-      });
+      })
+      .then(() => publishExtractionConfigChange({ sourceId: syncId, host, revision, config }));
   });
 
   $effect(() => {
@@ -1305,10 +1333,10 @@ export function createExtractionProfileStore() {
   });
 
   $effect(() => {
-    const unsubscribe = subscribeExtractionConfigChange((host, sourceId) => {
-      if (sourceId === syncId) return;
-      if (host !== draftHost) return;
-      void loadDraftForHost(host);
+    const unsubscribe = subscribeExtractionConfigChange(({ sourceId, host, revision, config }) => {
+      if (sourceId === syncId || host !== draftHost || revision <= lastRevision) return;
+      lastRevision = revision;
+      adoptDraft(structuredClone(config));
     });
     return unsubscribe;
   });
@@ -1395,6 +1423,9 @@ export function createExtractionProfileStore() {
     get storageWarning() {
       return storageWarning;
     },
+    get storageResettable() {
+      return storageResettable;
+    },
     get importText() {
       return importText;
     },
@@ -1479,6 +1510,7 @@ export function createExtractionProfileStore() {
     exportProfiles,
     importProfiles,
     clearProfiles,
+    resetProfiles,
 
     // Gallery defaults
     saveGalleryDefaults: saveGalleryDefaultsToStorage,

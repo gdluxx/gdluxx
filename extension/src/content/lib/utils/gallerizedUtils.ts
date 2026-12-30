@@ -10,6 +10,7 @@
 
 import { extr, extrIter } from './gallerizedExtract';
 import { extractAll } from './extract';
+import { isTargetedConfigValid } from '#src/shared/extractionProfiles';
 import type { ExtractionConfig, TargetedExtractionConfig } from '#src/content/types';
 
 export function resolveUrl(raw: string): string | null {
@@ -28,6 +29,8 @@ export function discoverImages(config: ExtractionConfig): string[] {
 }
 
 function discoverTargetedImages(config: TargetedExtractionConfig): string[] {
+  if (!isTargetedConfigValid(config)) return [];
+
   const urls = new Set<string>();
   let containerHtml: string;
   let containerEl: Element | null = null;

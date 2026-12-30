@@ -37,7 +37,7 @@ export function extr(txt: string, begin: string, end: string, defaultVal = ''): 
 export function* extrIter(txt: string, begin: string, end: string, pos = 0): Generator<string> {
   while (true) {
     const [val, next] = extract(txt, begin, end, pos);
-    if (val === null) return;
+    if (val === null || next <= pos) return;
     yield val;
     pos = next;
   }

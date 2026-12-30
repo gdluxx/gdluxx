@@ -66,6 +66,26 @@
     <div class="card-body">
       <div class="card-title">Manage extraction profiles</div>
 
+      {#if extractionStore.storageWarning}
+        <div class="mb-3 space-y-2">
+          <Info
+            variant="warning"
+            soft
+          >
+            {extractionStore.storageWarning}
+          </Info>
+          {#if extractionStore.storageResettable}
+            <Button
+              variant="error"
+              onclick={() => extractionStore.resetProfiles()}
+              disabled={extractionStore.isClearing}
+            >
+              Reset local profiles
+            </Button>
+          {/if}
+        </div>
+      {/if}
+
       <!-- Local actions -->
       <div class="mb-3 flex flex-wrap gap-2">
         <Button
@@ -261,9 +281,11 @@
 
       {#if extractionStore.filteredProfiles.length === 0}
         <p class="text-base-content/50 text-sm">
-          {extractionStore.allProfiles.length === 0
-            ? 'No extraction profiles saved yet.'
-            : 'No profiles match your search.'}
+          {extractionStore.storageWarning
+            ? 'Saved profiles are unavailable right now.'
+            : extractionStore.allProfiles.length === 0
+              ? 'No extraction profiles saved yet.'
+              : 'No profiles match your search.'}
         </p>
       {:else}
         <div class="space-y-3">
@@ -453,6 +475,10 @@
           {restorePlan.skippedInvalid} invalid remote profile{restorePlan.skippedInvalid === 1
             ? ''
             : 's'} will be ignored.
+        {/if}
+        {#if restorePlan.skippedDuplicate > 0}
+          {restorePlan.skippedDuplicate} duplicate{restorePlan.skippedDuplicate === 1 ? '' : 's'} will
+          be ignored in favor of the newest copy.
         {/if}
       </p>
 

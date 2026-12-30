@@ -8,18 +8,34 @@
  * as published by the Free Software Foundation.
  */
 
-type ConfigChangeListener = (host: string, sourceId: string) => void;
+import type { ActiveExtractionConfig } from '#src/content/types';
+
+export interface ConfigChange {
+  sourceId: string;
+  host: string;
+  revision: number;
+  config: ActiveExtractionConfig;
+}
+
+type ConfigChangeListener = (change: ConfigChange) => void;
 
 const listeners = new Set<ConfigChangeListener>();
 let nextId = 0;
+let revision = 0;
 
 export function createSyncId(): string {
   nextId += 1;
   return `sync_${Date.now()}_${nextId}`;
 }
 
-export function publishExtractionConfigChange(sourceId: string, host: string): void {
-  for (const cb of listeners) cb(host, sourceId);
+/** Shared by every store on the page, so edits can be ordered across them. */
+export function nextRevision(): number {
+  revision += 1;
+  return revision;
+}
+
+export function publishExtractionConfigChange(change: ConfigChange): void {
+  for (const cb of listeners) cb(change);
 }
 
 export function subscribeExtractionConfigChange(cb: ConfigChangeListener): () => void {

@@ -36,6 +36,7 @@ import {
   checkCookieAccess,
   syncOverlayRegistrationFromPermissions,
 } from '#src/background/permissions';
+import { runStorageOperation } from '#src/background/profileStore';
 import {
   corroborateAndMarkAbsent,
   markCapabilitiesAbsentFromEvidence,
@@ -64,6 +65,11 @@ import {
   isBlocked,
   type ServerCompat,
 } from '#src/shared/serverCompat';
+import {
+  isStorageOperation,
+  UPDATE_STORAGE_ACTION,
+  type StorageOperation,
+} from '#src/shared/storageOperations';
 
 const NOT_CONFIGURED_MESSAGE =
   'gdluxx is not configured. Add your server URL and API key in the connection settings.';
@@ -355,6 +361,11 @@ export const messageHandlers: Record<string, MessageHandler> = {
       }
       return result;
     }),
+  },
+
+  [UPDATE_STORAGE_ACTION]: {
+    isValid: ({ operation }) => isStorageOperation(operation),
+    handle: ({ operation }) => runStorageOperation(operation as StorageOperation),
   },
 
   getProfiles: {

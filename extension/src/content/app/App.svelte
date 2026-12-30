@@ -263,7 +263,13 @@
   async function onClearSentHistory(scope: 'host' | 'all') {
     const label = scope === 'host' ? 'this site' : 'all sites';
     if (!confirm(`Clear sent-URL history for ${label}?`)) return;
-    await sentHistory.clear(scope);
+    try {
+      await sentHistory.clear(scope);
+    } catch (error) {
+      console.error('Failed to clear sent URL history', error);
+      toastStore.error('Failed to clear sent-URL history.');
+      return;
+    }
     toastStore.success(`Cleared sent-URL history for ${label}.`);
   }
 

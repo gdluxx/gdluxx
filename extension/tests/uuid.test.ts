@@ -89,7 +89,8 @@ describe('insecure-context regression checks', () => {
 
     let sentBatchId: unknown;
     browser.runtime.sendMessage.mockImplementation(async (message: unknown) => {
-      const msg = message as { batchId?: unknown; urls?: string[] };
+      const msg = message as { action: string; batchId?: unknown; urls?: string[] };
+      if (msg.action !== 'sendCommand') return { success: true };
       sentBatchId = msg.batchId;
       return {
         success: true,

@@ -72,7 +72,7 @@ export async function buildCurrentTabSendPayload(
         ? window.location.hostname
         : undefined;
 
-    const match = await getProfileForUrl(pageUrl);
+    const match = await getProfileForUrl(pageUrl).catch(() => null);
     const ignoredIds = readIgnoredExtractionProfileIds();
     const activeMatch = match && !ignoredIds.has(match.id) ? match : null;
 

@@ -49,6 +49,7 @@ describe('sendUrls chunking against the default limit a v0.11.0 ping leaves in p
     const calls: number[] = [];
     browser.runtime.sendMessage.mockImplementation(async (message: unknown) => {
       const msg = message as SendCommandMessage;
+      if (msg.action !== 'sendCommand') return { success: true };
       const urls = msg.urls ?? [];
       calls.push(urls.length);
       return {
@@ -79,6 +80,7 @@ describe('sendUrls chunking against the default limit a v0.11.0 ping leaves in p
     const calls: number[] = [];
     browser.runtime.sendMessage.mockImplementation(async (message: unknown) => {
       const msg = message as SendCommandMessage;
+      if (msg.action !== 'sendCommand') return { success: true };
       const urls = msg.urls ?? [];
       calls.push(urls.length);
       return {
@@ -110,6 +112,7 @@ describe('sendUrls chunking against the default limit a v0.11.0 ping leaves in p
     const calls: number[] = [];
     browser.runtime.sendMessage.mockImplementation(async (message: unknown) => {
       const msg = message as SendCommandMessage;
+      if (msg.action !== 'sendCommand') return { success: true };
       const urls = msg.urls ?? [];
       calls.push(urls.length);
       return {
