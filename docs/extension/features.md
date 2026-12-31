@@ -330,6 +330,9 @@ The extension only runs where you've granted it access. From the popup you can:
 The popup also shows the current tab's URL and whether the overlay is currently
 permitted on it.
 
+In Firefox, enabling a site covers every port on that host, since Firefox can't
+limit access to a single port. The popup tells you when that's the case.
+
 Cookie access is a separate, optional permission — granting host access here
 doesn't also grant cookie access. That's requested on its own the first time you
 use Cookie Sync on a site (see [Cookies](#cookies) above).
