@@ -225,11 +225,12 @@ Every error response follows the same shape:
 
 **Schema validation failed** (400) - returned for things like a malformed
 `urlToProcess`/`urls` entry, a `customDirectory`/`siteDirectory` that fails its
-length or character checks, or a `fallbackUrls` value that isn't an array (or
-exceeds the absolute URL cap). Individual bad entries inside an otherwise
-well-shaped `fallbackUrls` array are dropped rather than triggering this error -
-see [Direct-Link Fallback](#direct-link-fallback-fallbackurls). The response
-doesn't include the specific reason:
+length or character checks (names made only of dots and spaces are refused too),
+or a `fallbackUrls` value that isn't an array (or exceeds the absolute URL cap).
+Individual bad entries inside an otherwise well-shaped `fallbackUrls` array are
+dropped rather than triggering this error - see
+[Direct-Link Fallback](#direct-link-fallback-fallbackurls). The response doesn't
+include the specific reason:
 
 ```json
 {

@@ -141,6 +141,8 @@ Directory:
 
 This mirrors the way gallery-dl's own config organizes downloads by site.
 
+Folder names can't be only dots and spaces, like `..`.
+
 ## Extraction: Range and Targeted Modes
 
 Click the filter icon in the header to open the **Extraction** panel, which
@@ -173,7 +175,9 @@ them:
 - Flag checkboxes per rule: **global** (replace all matches) and **ignore
   case**.
 - **Add Rule** — add another rule, up to 20 per profile.
-- **Apply substitutions** — rewrites the currently selected URLs.
+- **Apply substitutions** — rewrites the currently selected URLs. If several end
+  up the same, they become one item with their counts added together. A URL is
+  left alone if the result wouldn't be an HTTP or HTTPS address.
 - **Reset URLs** — restores originals for anything currently modified.
 - A **Preview** section shows before/after for up to 5 selected URLs before you
   apply anything.
