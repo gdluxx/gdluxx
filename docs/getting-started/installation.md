@@ -101,6 +101,7 @@ Then update your compose `volumes` to: `- ~/Documents/gdluxx:/app/data`
           - GDLUXX_MAX_CONCURRENT_JOBS=${GDLUXX_MAX_CONCURRENT_JOBS:-}
           - GDLUXX_MAX_CONCURRENT_JOBS_PER_HOST=${GDLUXX_MAX_CONCURRENT_JOBS_PER_HOST:-}
           - GDLUXX_SAME_HOST_START_DELAY_SECONDS=${GDLUXX_SAME_HOST_START_DELAY_SECONDS:-}
+          - GDLUXX_SHUTDOWN_TIMEOUT_SECONDS=${GDLUXX_SHUTDOWN_TIMEOUT_SECONDS:-}
           # Only behind a reverse proxy. See the Reverse Proxy guide
           - TRUSTED_PROXY_HEADER=${TRUSTED_PROXY_HEADER:-}
         restart: unless-stopped
@@ -189,6 +190,24 @@ Set the variables in `.env` the same way as `GDLUXX_GDL_POLICY`. Empty values
 use the defaults. An invalid or out-of-range value also uses the default and
 logs a warning at startup. The values are read once during process startup, so
 recreate the container or direct process after changing them.
+
+### Stopping gdluxx
+
+When gdluxx stops, it asks running jobs to quit and gives them up to 8 seconds
+in total before forcing them. Those jobs show up as failed, and you can retry
+them once it's back up. Waiting jobs just pick up where they left off.
+
+Set `GDLUXX_SHUTDOWN_TIMEOUT_SECONDS` (1 to 300) to change the limit. Docker
+kills a container after 10 seconds by default, so for anything longer than 8 you
+also need to raise `stop_grace_period`:
+
+```yaml
+services:
+  gdluxx:
+    stop_grace_period: 40s
+    environment:
+      - GDLUXX_SHUTDOWN_TIMEOUT_SECONDS=30
+```
 
 ### Custom download location
 
