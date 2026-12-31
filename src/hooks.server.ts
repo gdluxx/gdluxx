@@ -19,6 +19,9 @@ import { createScheduler, type Scheduler } from '$lib/server/schedules/coordinat
 import { launchUrls } from '$lib/server/jobs/commandLauncher';
 import { cleanUpCookieFilesOnce } from '$lib/server/cookieFileManager';
 import { jobManager } from '$lib/server/jobs/jobManager';
+import { jobQueue } from '$lib/server/jobs/jobQueue';
+import { stopKeywordLookups } from '$lib/server/keywordLookup';
+import { onShutdownSignal, resolveShutdownTimeout } from '$lib/server/shutdown';
 import { userSettingsManager } from '$lib/server/userSettingsManager';
 import { getCurrentTimestamp } from '$lib/server/settingsManager';
 import { getUserCountState } from '$lib/server/auth/userExistence';
@@ -55,6 +58,19 @@ export const init: ServerInit = async () => {
     getMaxBatchUrls: (userId) => userSettingsManager.getUserSettings(userId).maxBatchUrls,
   });
   g.__gdluxxScheduler = scheduler;
+
+  const shutdownTimeout = resolveShutdownTimeout(process.env);
+  for (const warning of shutdownTimeout.warnings) {
+    // eslint-disable-next-line no-console
+    console.warn(warning);
+  }
+  onShutdownSignal(shutdownTimeout.timeoutMs, async (deadline) => {
+    scheduler.stop();
+    jobQueue.stop();
+    stopKeywordLookups();
+    await jobManager.shutdown(deadline);
+  });
+
   scheduler.start().catch((error) => {
     // eslint-disable-next-line no-console
     console.error('Scheduler failed to start:', error);

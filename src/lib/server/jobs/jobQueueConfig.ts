@@ -23,7 +23,7 @@ interface IntegerRange {
 
 type Env = Record<string, string | undefined>;
 
-function readInteger(
+export function readInteger(
   env: Env,
   name: string,
   range: IntegerRange,

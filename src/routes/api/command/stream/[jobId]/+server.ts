@@ -10,7 +10,6 @@
 
 import { type Job, jobManager } from '$lib/server/jobs/jobManager';
 import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
-import { serverLogger as logger } from '$lib/server/logger';
 import { requireUser } from '$lib/server/auth/requireUser';
 
 export const GET: RequestHandler = async ({
@@ -30,20 +29,27 @@ export const GET: RequestHandler = async ({
     return new Response('Job not found', { status: 404 });
   }
 
-  const stream = new ReadableStream({
-    async start(controller: ReadableStreamDefaultController): Promise<void> {
-      await jobManager.addSubscriber(jobId, controller);
+  let release: () => void = () => undefined;
 
-      request.signal.addEventListener('abort', () => {
-        jobManager.removeSubscriber(jobId, controller);
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller): Promise<void> {
+      release = () => {
+        release = () => undefined;
+        request.signal.removeEventListener('abort', onAbort);
+        void jobManager.removeSubscriber(jobId, controller);
         try {
-          if (controller.desiredSize === null || controller.desiredSize <= 0) {
-            controller.close();
-          }
-        } catch (error) {
-          logger.warn('Error closing controller on client disconnect:', error);
+          controller.close();
+        } catch {
+          // Usually closed already
         }
-      });
+      };
+      const onAbort = () => release();
+      request.signal.addEventListener('abort', onAbort);
+      await jobManager.addSubscriber(jobId, controller);
+    },
+    // Closing the tab only shows up here, the abort signal doesn't always fire
+    cancel(): void {
+      release();
     },
   });
 

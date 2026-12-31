@@ -92,6 +92,24 @@ const COMPLETION_RETRY_MS = 10_000;
 // Only the start of a line matters for counting
 const MAX_PARTIAL_LINE_LENGTH = 1024;
 
+const SHUTDOWN_CHECK_MS = 50;
+const SHUTDOWN_NICE_SHARE = 0.8;
+const INTERRUPTED_EXIT_CODE = 137;
+
+const encoder = new TextEncoder();
+
+function encodeEvent(event: string, data: unknown): Uint8Array {
+  return encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+function closeStream(controller: ReadableStreamDefaultController<Uint8Array>): void {
+  try {
+    controller.close();
+  } catch {
+    // Already closed, or the browser hung up first
+  }
+}
+
 class JobManager {
   private jobs = new Map<string, Job>();
   private readonly MAX_OUTPUT_LINES: number = 10000;
@@ -100,6 +118,7 @@ class JobManager {
   private readonly unsavedCompletions = new Map<Job, JobCompletion>();
   private completionRetryTimer?: ReturnType<typeof setTimeout>;
   private readonly partialLines = new WeakMap<Job, string>();
+  private shuttingDown = false;
 
   private parseGalleryDlOutput(data: string, job: Job): void {
     // gallery-dl uses \r to draw the finished line over the one in progress
@@ -224,7 +243,7 @@ class JobManager {
   }
 
   private broadcast(job: Job, event: string, data: unknown): void {
-    const encoded = new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    const encoded = encodeEvent(event, data);
     for (const controller of job.subscribers) {
       try {
         controller.enqueue(encoded);
@@ -406,6 +425,9 @@ class JobManager {
       return false;
     }
     job.process = process;
+    if (this.shuttingDown) {
+      this.signalJob(job, 'SIGTERM');
+    }
     return true;
   }
 
@@ -444,16 +466,7 @@ class JobManager {
       logger.warn(`Failed to save job output to database for job ${id}:`, error);
     }
 
-    const encoder = new TextEncoder();
-    const eventData = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
-    for (const controller of job.subscribers) {
-      try {
-        controller.enqueue(encoder.encode(eventData));
-      } catch (error) {
-        logger.warn(`Error adding to subscriber for job ${id}, removing subscriber:`, error);
-        job.subscribers.delete(controller);
-      }
-    }
+    this.broadcast(job, type, data);
   }
 
   // `retryable: false` drops a failed job's stored command, so it offers no Retry.
@@ -541,14 +554,7 @@ class JobManager {
       downloadCount: job.downloadCount,
       skipCount: job.skipCount,
     });
-    for (const controller of job.subscribers) {
-      try {
-        controller.close();
-      } catch (error) {
-        logger.warn(`Error closing subscriber for job ${job.id}:`, error);
-      }
-    }
-    job.subscribers.clear();
+    this.closeSubscribers(job);
 
     // The job is fully persisted; evict it from memory. Later reads are
     // served by the getJob / addSubscriber database fallbacks.
@@ -556,82 +562,48 @@ class JobManager {
     jobQueue.capacityChanged();
   }
 
+  private closeSubscribers(job: Job): void {
+    for (const controller of job.subscribers) {
+      closeStream(controller);
+    }
+    job.subscribers.clear();
+  }
+
   async addSubscriber(
     id: string,
     controller: ReadableStreamDefaultController<Uint8Array>,
   ): Promise<void> {
     await this.initializationPromise;
-    const encoder = new TextEncoder();
-    const job: Job | undefined = this.jobs.get(id) ?? this.hydrateActiveJob(id);
-    if (job) {
-      job.subscribers.add(controller);
-      logger.info(`Subscriber added to job ${id}. Total subscribers: ${job.subscribers.size}`);
-      for (const output of job.output) {
-        try {
-          const eventData = `event: ${output.type}\ndata: ${JSON.stringify(output.data)}\n\n`;
-          controller.enqueue(encoder.encode(eventData));
-        } catch (error) {
-          logger.warn(`Error sending existing output to new subscriber for job ${id}:`, error);
-          job.subscribers.delete(controller);
-          break;
-        }
-      }
-      if (!isActiveJobStatus(job.status) && job.exitCode !== undefined) {
-        try {
-          controller.enqueue(
-            encoder.encode(
-              `event: close\ndata: ${JSON.stringify({
-                code: job.exitCode,
-                status: job.status,
-                downloadCount: job.downloadCount,
-                skipCount: job.skipCount,
-              })}\n\n`,
-            ),
-          );
-          controller.close();
-        } catch (error) {
-          logger.warn(
-            `Error sending close event to new subscriber for completed job ${id}:`,
-            error,
-          );
-          job.subscribers.delete(controller);
-        }
-      }
+    const active = this.jobs.get(id) ?? this.hydrateActiveJob(id);
+    const job = active ?? (await this.getJob(id));
+    if (!job || this.shuttingDown) {
+      closeStream(controller);
       return;
     }
 
-    // Not in memory and not active: the job was completed and evicted (or
-    // predates this process). Replay its persisted output, then close.
-    const dbJob = readJobById(id);
-    if (!dbJob) {
+    const { process: _process, subscribers: _subscribers, ...snapshot } = job;
+    try {
+      controller.enqueue(encodeEvent('snapshot', snapshot));
+      if (!isActiveJobStatus(job.status)) {
+        controller.enqueue(
+          encodeEvent('close', {
+            code: job.exitCode ?? 0,
+            status: job.status,
+            downloadCount: job.downloadCount,
+            skipCount: job.skipCount,
+          }),
+        );
+      }
+    } catch {
+      logger.info(`Subscriber for job ${id} left before it was connected`);
       return;
     }
-    const outputs = readJobOutputs(id);
-    for (const output of outputs) {
-      try {
-        const eventData = `event: ${output.type}\ndata: ${JSON.stringify(output.data)}\n\n`;
-        controller.enqueue(encoder.encode(eventData));
-      } catch (error) {
-        logger.warn(`Error replaying persisted output to subscriber for job ${id}:`, error);
-        return;
-      }
-    }
-    if (!isActiveJobStatus(dbJob.status)) {
-      try {
-        controller.enqueue(
-          encoder.encode(
-            `event: close\ndata: ${JSON.stringify({
-              code: dbJob.exitCode ?? 0,
-              status: dbJob.status,
-              downloadCount: dbJob.downloadCount,
-              skipCount: dbJob.skipCount,
-            })}\n\n`,
-          ),
-        );
-        controller.close();
-      } catch (error) {
-        logger.warn(`Error sending close event to subscriber for persisted job ${id}:`, error);
-      }
+
+    if (active) {
+      active.subscribers.add(controller);
+      logger.info(`Subscriber added to job ${id}. Total subscribers: ${active.subscribers.size}`);
+    } else {
+      closeStream(controller);
     }
   }
 
@@ -641,8 +613,7 @@ class JobManager {
   ): Promise<void> {
     await this.initializationPromise;
     const job: Job | undefined = this.jobs.get(id);
-    if (job) {
-      job.subscribers.delete(controller);
+    if (job?.subscribers.delete(controller)) {
       logger.info(`Subscriber removed from job ${id}. Total subscribers: ${job.subscribers.size}`);
 
       // A completed job with no remaining subscribers is fully persisted and
@@ -654,6 +625,55 @@ class JobManager {
     }
   }
 
+  private async interruptJob(job: Job): Promise<void> {
+    await this.addOutput(job.id, 'error', 'Job was interrupted by server shutdown');
+    this.signalJob(job, 'SIGTERM');
+  }
+
+  private signalJob(job: Job, signal: NodeJS.Signals): void {
+    try {
+      job.process?.kill(signal);
+    } catch (error) {
+      logger.warn(`Failed to send ${signal} to job ${job.id}:`, error);
+    }
+  }
+
+  private unfinishedJobs(): Job[] {
+    return [...this.jobs.values()].filter(
+      (job) => job.status === 'running' && !this.unsavedCompletions.has(job),
+    );
+  }
+
+  private async waitForJobs(until: number): Promise<void> {
+    while (this.unfinishedJobs().length > 0 && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, SHUTDOWN_CHECK_MS));
+    }
+  }
+
+  /** Stops every running job by the deadline. Stop the queue before calling this. */
+  async shutdown(deadline: number): Promise<void> {
+    this.shuttingDown = true;
+    clearTimeout(this.completionRetryTimer);
+    for (const job of this.jobs.values()) {
+      this.closeSubscribers(job);
+    }
+
+    const now = Date.now();
+    await Promise.all(this.unfinishedJobs().map((job) => this.interruptJob(job)));
+    await this.waitForJobs(now + (deadline - now) * SHUTDOWN_NICE_SHARE);
+
+    for (const job of this.unfinishedJobs()) {
+      logger.warn(`Job ${job.id} didn't stop in time, killing it`);
+      this.signalJob(job, 'SIGKILL');
+    }
+    await this.waitForJobs(deadline);
+
+    for (const job of this.unfinishedJobs()) {
+      await this.completeJob(job.id, INTERRUPTED_EXIT_CODE);
+    }
+    await this.retryUnsavedCompletions();
+  }
+
   private terminateInMemoryJob(job: Job): void {
     if (job.process && job.status === 'running') {
       try {
@@ -663,13 +683,7 @@ class JobManager {
         logger.error(`Failed to kill process for job ${job.id}:`, error);
       }
     }
-    for (const controller of job.subscribers) {
-      try {
-        controller.close();
-      } catch (error) {
-        logger.warn(`Error closing subscriber during job ${job.id} deletion:`, error);
-      }
-    }
+    this.closeSubscribers(job);
   }
 
   /** Throws, leaving rows and in-memory jobs untouched, when the database delete fails. */

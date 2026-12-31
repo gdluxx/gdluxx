@@ -46,6 +46,7 @@ export function forgetIdleHosts(
 export function createJobQueue(config: JobQueueConfig, policy: GalleryDlMode) {
   let handlers: JobQueueHandlers | undefined;
   let ready = false;
+  let stopped = false;
   let draining = false;
   let drainAgain = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -73,6 +74,9 @@ export function createJobQueue(config: JobQueueConfig, policy: GalleryDlMode) {
     if (retryTimer) {
       clearTimeout(retryTimer);
     }
+    if (stopped) {
+      return;
+    }
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
       void queue.drain();
@@ -86,7 +90,7 @@ export function createJobQueue(config: JobQueueConfig, policy: GalleryDlMode) {
     hosts: string[],
   ): void {
     const startTime = Date.now();
-    if (!reserveWaitingJob(id, startTime)) {
+    if (stopped || !reserveWaitingJob(id, startTime)) {
       return;
     }
     for (const host of hosts) {
@@ -153,7 +157,7 @@ export function createJobQueue(config: JobQueueConfig, policy: GalleryDlMode) {
 
     async drain(): Promise<void> {
       const activeHandlers = handlers;
-      if (!activeHandlers || !ready) {
+      if (!activeHandlers || !ready || stopped) {
         return;
       }
       if (draining) {
@@ -169,7 +173,7 @@ export function createJobQueue(config: JobQueueConfig, policy: GalleryDlMode) {
           } catch (error) {
             logger.error('Job queue pass failed:', error);
           }
-        } while (drainAgain);
+        } while (drainAgain && !stopped);
       } finally {
         draining = false;
       }
@@ -181,6 +185,13 @@ export function createJobQueue(config: JobQueueConfig, policy: GalleryDlMode) {
         retryTimer = undefined;
       }
       void queue.drain();
+    },
+
+    /** Waiting jobs stay in the database and start with the next launch. */
+    stop(): void {
+      stopped = true;
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
     },
   };
 

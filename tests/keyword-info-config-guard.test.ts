@@ -31,10 +31,11 @@ vi.mock('node:child_process', () => ({
     file: string,
     args: string[],
     options: unknown,
-    callback: (error: unknown, result: { stdout: string; stderr: string }) => void,
+    callback: (error: unknown, stdout: string, stderr: string) => void,
   ) => {
     execFileMock(file, args, options);
-    callback(null, { stdout: 'gdluxx-rem006-sentinel output', stderr: '' });
+    queueMicrotask(() => callback(null, 'gdluxx-rem006-sentinel output', ''));
+    return { kill: vi.fn() };
   },
 }));
 

@@ -103,3 +103,5 @@ export const JOB_QUEUE = {
   MAX_CONCURRENT_JOBS_PER_HOST: { MIN: 1, MAX: 100 },
   SAME_HOST_START_DELAY_SECONDS: { MIN: 0, MAX: 3600 },
 } as const;
+
+export const SHUTDOWN_TIMEOUT_SECONDS = { DEFAULT: 8, MIN: 1, MAX: 300 } as const;

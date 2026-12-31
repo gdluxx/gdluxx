@@ -10,6 +10,7 @@
 
 // See https://svelte.dev/docs/kit/types#app.d.ts
 // for information about these interfaces
+import type { IncomingMessage } from 'node:http';
 import type { Session, User } from '$lib/server/auth/better-auth';
 
 declare global {
@@ -21,7 +22,9 @@ declare global {
     }
     // interface PageData {}
     // interface PageState {}
-    // interface Platform {}
+    interface Platform {
+      req?: IncomingMessage;
+    }
   }
 }
 

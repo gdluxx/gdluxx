@@ -9,8 +9,6 @@
  */
 
 import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { serverLogger as logger } from '$lib/server/logger';
 import { PATHS } from '$lib/server/constants';
 import { createApiError, createApiResponse, handleApiError } from '$lib/server/api-utils';
@@ -19,13 +17,7 @@ import { keywordInfoSchema } from '$lib/server/validation/keyword-validation';
 import { requireUser } from '$lib/server/auth/requireUser';
 import { assertConfigFileSafeForExecution } from '$lib/server/jobs/configGuard';
 import { ConfigExecutionBlockedError } from '$lib/server/validation/exec-policy';
-
-// `execFile` (no shell) so the user-supplied URL is passed as a discrete argv
-// entry and can never be interpreted as shell syntax. The validation schema
-// only enforces an `^https?://.+` prefix, which does NOT block shell
-// metacharacters (`;`, `|`, `$()`, backticks, spaces, ...), so a shell-string
-// invocation would be injectable.
-const execFileAsync = promisify(execFile);
+import { LookupLimitError, LookupTimeoutError, runKeywordLookup } from '$lib/server/keywordLookup';
 
 interface KeywordInfoRequestBody {
   url: unknown;
@@ -102,6 +94,7 @@ function parseListKeywords(raw: string): KeywordSection[] | null {
 export const POST: RequestHandler = async ({
   request,
   locals,
+  platform,
 }: RequestEvent): Promise<Response> => {
   requireUser(locals);
   let body: KeywordInfoRequestBody;
@@ -156,9 +149,9 @@ export const POST: RequestHandler = async ({
   }
 
   try {
-    const { stdout, stderr } = await execFileAsync(PATHS.BIN_FILE, commandArgs, {
-      timeout: 30000, // 30 second timeout
-      maxBuffer: 1024 * 1024 * 5, // 5MB buffer
+    const { stdout, stderr } = await runKeywordLookup(commandArgs, {
+      signal: request.signal,
+      socket: platform?.req?.socket,
     });
 
     const output = stdout.trim() || stderr.trim();
@@ -190,6 +183,14 @@ export const POST: RequestHandler = async ({
 
     return createApiResponse(response);
   } catch (error: unknown) {
+    if (error instanceof LookupLimitError) {
+      return createApiError(error.message, 429);
+    }
+    if (error instanceof LookupTimeoutError) {
+      logger.warn(`Keyword info command timed out for URL: ${url}`);
+      return createApiError(error.message, 504);
+    }
+
     logger.error(
       `Failed to execute gallery-dl command: ${PATHS.BIN_FILE} ${commandArgs.join(' ')}`,
       error,
@@ -230,9 +231,6 @@ export const POST: RequestHandler = async ({
         return handleApiError(
           new Error("gallery-dl binary not found. Go to 'Settings -> Version' to download it."),
         );
-      }
-      if (error.message.includes('timeout')) {
-        return handleApiError(new Error('Command timed out. Try again.'));
       }
       if (error.message.includes('No module named')) {
         return handleApiError(new Error('Unsupported URL or extractor not available.'));

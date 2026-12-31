@@ -79,7 +79,7 @@
 
     jobStore
       .loadSummary()
-      .then(() => jobStore.reconnectToRunningJobs())
+      .then(() => jobStore.refreshActiveJobs())
       .catch((error) => logger.error('Failed to load jobs summary:', error));
 
     if (data.user) {
@@ -92,7 +92,7 @@
       summaryPollInterval = setInterval(() => {
         jobStore
           .loadSummary()
-          .then(() => jobStore.reconnectToRunningJobs())
+          .then(() => jobStore.refreshActiveJobs())
           .catch((error) => logger.error('Failed to poll jobs summary:', error));
         void scheduleNotificationStore.loadSummary();
       }, SUMMARY_POLL_INTERVAL_MS);

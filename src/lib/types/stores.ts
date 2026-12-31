@@ -26,7 +26,7 @@ export interface JobStoreMethods {
   hideJob: (jobId: string) => void;
   toggleJobVisibility: (jobId: string) => void;
   loadJobs: () => Promise<void>;
-  reconnectToRunningJobs: () => void;
+  refreshActiveJobs: () => void;
   initializeWithJobs: (serverJobs: Job[]) => void;
   showJobListModal: () => void;
   hideJobListModal: () => void;

@@ -317,6 +317,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     try {
       const now = deps.now();
       for (const schedule of readDueSchedules(now)) {
+        if (stopped) {
+          return;
+        }
         try {
           await processSchedule(schedule, now);
         } catch (error) {
@@ -344,6 +347,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   async function start(): Promise<void> {
     await deps.whenReady();
+    if (stopped) {
+      return;
+    }
     reconcileStaleClaims(processStartMs);
     await runScanOnce();
     armNextScan();

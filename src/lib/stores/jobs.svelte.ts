@@ -20,6 +20,7 @@ import {
 } from '$lib/types/jobs';
 import { filtersToApiParams, hasActiveFilter } from '$lib/utils/jobFilters';
 import type { SelectedJob } from '$lib/utils/jobSelection';
+import { isOutdatedStatus, pickPollBatch, pickStreamedJobs } from '$lib/utils/jobStreams';
 import {
   beginLoadMore,
   beginReset,
@@ -113,8 +114,11 @@ export interface ListParams {
 const DEFAULT_LIST_PARAMS: ListParams = { filters: {}, sort: 'time', dir: 'desc' };
 
 const LIST_PAGE_SIZE = 50;
-const QUEUE_POLL_INTERVAL_MS = 3000;
-const MAX_QUEUE_POLL_IDS = 100;
+const JOB_POLL_INTERVAL_MS = 3000;
+const MAX_JOB_POLL_IDS = 100;
+// Browsers only allow about six connections per site, shared by every tab
+const MAX_JOB_STREAMS = 2;
+const HIDDEN_PAGE_PAUSE_MS = 60_000;
 
 function zeroSummary(): JobsSummary {
   return {
@@ -147,12 +151,14 @@ const removalListeners = new Set<JobsRemovedListener>();
 // Cheap, always-fresh aggregate counts/totals for the whole job set
 let summary = $state<JobsSummary>(zeroSummary());
 
-// Full job records (with output) for jobs that are visible (modal open) or running
+// Full job records, output is only kept for jobs that are visible (modal open)
 let detailJobs = $state<Record<string, ClientJob>>({});
 
 let isJobListModalOpen = $state(false);
 
-let queuePollTimer: ReturnType<typeof setTimeout> | undefined;
+let jobPollTimer: ReturnType<typeof setTimeout> | undefined;
+let jobPollOffset = 0;
+let livePaused = false;
 
 const visibleJobs = $derived(Object.values(detailJobs).filter((job) => job.isVisible));
 
@@ -211,7 +217,7 @@ function applyListPage(page: ListPagePayload, reset: boolean): void {
   }
   listTotal = page.total;
   listOffset = listJobs.length;
-  scheduleQueuePoll();
+  scheduleJobPoll();
 }
 
 async function resetList(): Promise<void> {
@@ -399,8 +405,6 @@ function findListRow(id: string): JobListItem | undefined {
   return listJobs.find((job) => job.id === id) ?? summary.recent.find((job) => job.id === id);
 }
 
-// Queued jobs get no live update connection, browsers cap connections per
-// host, and a long queue would starve the page's other requests.
 function addNewJob(newJob: NewJob, isVisible: boolean): void {
   const startTime = Date.now();
   detailJobs[newJob.id] = {
@@ -431,11 +435,10 @@ function addNewJob(newJob: NewJob, isVisible: boolean): void {
     summary.runningJobIds.push(newJob.id);
   }
 
-  if (newJob.status === 'running' || isVisible) {
-    setTimeout(() => connectToJob(newJob.id), 50);
-  } else {
-    scheduleQueuePoll();
+  if (isVisible) {
+    syncStreams();
   }
+  scheduleJobPoll();
 }
 
 function markRetried(jobId: string, retriedByJobId: string): void {
@@ -539,13 +542,29 @@ async function startJob(
   }
 }
 
-function connectToJob(jobId: string, seed?: Partial<JobListItem>): void {
+function disconnectJob(job: ClientJob): void {
+  job.eventSource?.close();
+  job.eventSource = undefined;
+}
+
+function syncStreams(): void {
   if (!browser) {
     return;
   }
+  const wanted = livePaused ? [] : pickStreamedJobs(Object.values(detailJobs), MAX_JOB_STREAMS);
+  for (const job of Object.values(detailJobs)) {
+    if (job.eventSource && !wanted.includes(job.id)) {
+      disconnectJob(job);
+    }
+  }
+  for (const id of wanted) {
+    connectToJob(id);
+  }
+}
 
-  const job = ensureDetailJob(jobId, seed);
-  if (job.eventSource) {
+function connectToJob(jobId: string): void {
+  const job = detailJobs[jobId];
+  if (!job || job.eventSource) {
     return;
   }
 
@@ -554,10 +573,16 @@ function connectToJob(jobId: string, seed?: Partial<JobListItem>): void {
 
   eventSource.onopen = () => {
     logger.info(`EventSource connected for job ${jobId}`);
-    fetchJobDetails(jobId).catch((e) =>
-      logger.error(`Error fetching details for ${jobId} onopen:`, e),
-    );
   };
+
+  // Comes first on every connect, reconnects included, with all the output so far
+  eventSource.addEventListener('snapshot', (event: MessageEvent) => {
+    try {
+      applyJobDetails(jobId, JSON.parse(event.data) as JobDetails);
+    } catch (error) {
+      logger.warn(`Failed to parse snapshot for job ${jobId}:`, error);
+    }
+  });
 
   ['stdout', 'info', 'stderr', 'error', 'fatal', 'status'].forEach((eventType) => {
     eventSource.addEventListener(eventType, (event: MessageEvent) => {
@@ -656,6 +681,7 @@ function connectToJob(jobId: string, seed?: Partial<JobListItem>): void {
         `EventSource for job ${jobId} is now CLOSED due to an error. Clearing reference.`,
       );
       currentJob.eventSource = undefined;
+      scheduleJobPoll();
     }
   };
 }
@@ -672,7 +698,7 @@ function addOutput(jobId: string, type: JobOutput['type'], data: string) {
   }
 }
 
-// Applies a count update (from an SSE 'counts' event) to the detail record,
+// Applies a count update (from an SSE 'counts' event or a poll) to the detail record,
 // the matching list row (if loaded), and the running summary totals
 function patchJobCounts(jobId: string, downloadCount?: number, skipCount?: number): void {
   if (downloadCount === undefined && skipCount === undefined) {
@@ -680,8 +706,13 @@ function patchJobCounts(jobId: string, downloadCount?: number, skipCount?: numbe
   }
 
   const job = detailJobs[jobId];
-  const prevDownload = job?.downloadCount ?? 0;
-  const prevSkip = job?.skipCount ?? 0;
+  const listRow = listJobs.find((row) => row.id === jobId);
+  const known = job ?? listRow;
+  if (!known) {
+    return;
+  }
+  const prevDownload = known.downloadCount;
+  const prevSkip = known.skipCount;
 
   if (job) {
     if (downloadCount !== undefined) {
@@ -692,7 +723,6 @@ function patchJobCounts(jobId: string, downloadCount?: number, skipCount?: numbe
     }
   }
 
-  const listRow = listJobs.find((row) => row.id === jobId);
   if (listRow) {
     if (downloadCount !== undefined) {
       listRow.downloadCount = downloadCount;
@@ -737,12 +767,7 @@ function updateJobStatus(
     }
     if (terminal) {
       job.endTime = endTime;
-      if (job.eventSource) {
-        if (job.eventSource.url.endsWith(jobId)) {
-          job.eventSource.close();
-        }
-        job.eventSource = undefined;
-      }
+      disconnectJob(job);
     }
   }
 
@@ -781,6 +806,52 @@ function updateJobStatus(
     summary.counts.running += 1;
     summary.runningJobIds.push(jobId);
   }
+  if (terminal) {
+    syncStreams();
+  }
+}
+
+type JobDetails = Omit<ClientJob, 'isVisible' | 'eventSource'>;
+
+function applyJobDetails(jobId: string, jobData: JobDetails): void {
+  const existingJob = detailJobs[jobId];
+  if (existingJob && isOutdatedStatus(existingJob.status, jobData.status)) {
+    return;
+  }
+
+  if (existingJob) {
+    if (existingJob.status !== jobData.status) {
+      updateJobStatus(
+        jobId,
+        jobData.status,
+        jobData.exitCode,
+        jobData.downloadCount,
+        jobData.skipCount,
+      );
+    } else {
+      patchJobCounts(jobId, jobData.downloadCount, jobData.skipCount);
+    }
+    existingJob.url = jobData.url;
+    existingJob.startTime = jobData.startTime;
+    existingJob.batchCount = jobData.batchCount;
+    existingJob.output = jobData.output;
+    existingJob.endTime = jobData.endTime;
+    existingJob.exitCode = jobData.exitCode;
+    existingJob.retryOfJobId = jobData.retryOfJobId;
+    existingJob.retriedByJobId = jobData.retriedByJobId;
+    existingJob.retryable = jobData.retryable ?? false;
+  }
+
+  const listRow = listJobs.find((row) => row.id === jobId);
+  if (listRow) {
+    const retryable = jobData.retryable ?? false;
+    if (listRow.retryable !== retryable) {
+      noteLiveRowChange(jobId, { retryable: true });
+    }
+    listRow.endTime = jobData.endTime;
+    listRow.retriedByJobId = jobData.retriedByJobId;
+    listRow.retryable = retryable;
+  }
 }
 
 async function fetchJobDetails(jobId: string) {
@@ -792,31 +863,9 @@ async function fetchJobDetails(jobId: string) {
     const response = await fetch(`/api/command/job/${jobId}`);
     const payload = await response.json();
     const jobData = payload?.data?.job;
-    if (payload.success && jobData) {
-      const existingJob = detailJobs[jobId];
-      if (existingJob) {
-        existingJob.url = jobData.url;
-        existingJob.startTime = jobData.startTime;
-        existingJob.batchCount = jobData.batchCount;
-        existingJob.status = jobData.status;
-        existingJob.output = jobData.output;
-        existingJob.endTime = jobData.endTime;
-        existingJob.exitCode = jobData.exitCode;
-        existingJob.downloadCount = jobData.downloadCount ?? 0;
-        existingJob.skipCount = jobData.skipCount ?? 0;
-        existingJob.retryOfJobId = jobData.retryOfJobId;
-        existingJob.retriedByJobId = jobData.retriedByJobId;
-        existingJob.retryable = jobData.retryable ?? false;
-      }
-      const listRow = listJobs.find((row) => row.id === jobId);
-      if (listRow) {
-        const retryable = jobData.retryable ?? false;
-        if (listRow.retryable !== retryable) {
-          noteLiveRowChange(jobId, { retryable: true });
-        }
-        listRow.retriedByJobId = jobData.retriedByJobId;
-        listRow.retryable = retryable;
-      }
+    // A live connection that opened meanwhile has newer output than this.
+    if (payload.success && jobData && !detailJobs[jobId]?.eventSource) {
+      applyJobDetails(jobId, jobData as JobDetails);
     }
   } catch (error) {
     logger.error(`Failed to fetch job details for ${jobId}:`, error);
@@ -863,6 +912,7 @@ async function retryJob(jobId: string): Promise<RetryJobResult> {
 // Listeners hear about the removal even when the job was never loaded here,
 // since it may still be part of an off-page selection.
 function removeJobLocally(jobId: string): void {
+  summary.runningJobIds = summary.runningJobIds.filter((id) => id !== jobId);
   const job = detailJobs[jobId];
   const wasListed = listJobs.some((row) => row.id === jobId);
   if (job || wasListed) {
@@ -979,7 +1029,7 @@ async function retryAllFailedJobs(): Promise<RetryAllFailedJobsResult> {
     }
 
     await Promise.all([loadSummary(), resetList()]);
-    reconnectToRunningJobs();
+    refreshActiveJobs();
     return { success: true, total, accepted, failed };
   } catch (error) {
     logger.error('Failed to retry all failed jobs:', error);
@@ -1000,32 +1050,104 @@ function markStartedLocally(jobId: string): void {
   }
 }
 
-function waitingJobIdsToPoll(): string[] {
-  const ids = listJobs.filter((row) => row.status === 'waiting').map((row) => row.id);
-  for (const job of Object.values(detailJobs)) {
-    if (job.status === 'waiting' && !ids.includes(job.id)) {
-      ids.push(job.id);
-    }
-  }
-  return ids.filter((id) => !detailJobs[id]?.eventSource).slice(0, MAX_QUEUE_POLL_IDS);
+function localStatus(jobId: string): JobStatus | undefined {
+  return (
+    detailJobs[jobId]?.status ??
+    listJobs.find((row) => row.id === jobId)?.status ??
+    (summary.runningJobIds.includes(jobId) ? 'running' : undefined)
+  );
 }
 
-function scheduleQueuePoll(): void {
-  if (!browser || queuePollTimer || waitingJobIdsToPoll().length === 0) {
+function jobIdsToPoll(): { running: string[]; waiting: string[] } {
+  // Scratch sets, nothing renders from them.
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  const running = new Set<string>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  const waiting = new Set<string>();
+  for (const job of [...Object.values(detailJobs), ...listJobs]) {
+    if (detailJobs[job.id]?.eventSource) {
+      continue;
+    }
+    if (job.status === 'running') {
+      running.add(job.id);
+    } else if (job.status === 'waiting') {
+      waiting.add(job.id);
+    }
+  }
+  for (const id of summary.runningJobIds) {
+    if (!detailJobs[id]?.eventSource && localStatus(id) === 'running') {
+      running.add(id);
+    }
+  }
+  return { running: [...running], waiting: [...waiting].filter((id) => !running.has(id)) };
+}
+
+function scheduleJobPoll(): void {
+  if (!browser || jobPollTimer || livePaused) {
     return;
   }
-  queuePollTimer = setTimeout(() => {
-    void pollWaitingJobs().finally(() => {
-      queuePollTimer = undefined;
-      scheduleQueuePoll();
+  const { running, waiting } = jobIdsToPoll();
+  if (running.length + waiting.length === 0) {
+    return;
+  }
+  jobPollTimer = setTimeout(() => {
+    void pollJobs().finally(() => {
+      jobPollTimer = undefined;
+      scheduleJobPoll();
     });
-  }, QUEUE_POLL_INTERVAL_MS);
+  }, JOB_POLL_INTERVAL_MS);
+}
+
+function applyPolledRow(row: JobListItem): boolean {
+  const previous = localStatus(row.id);
+  if (
+    detailJobs[row.id]?.eventSource ||
+    (previous !== undefined && isOutdatedStatus(previous, row.status))
+  ) {
+    return false;
+  }
+
+  const listRow = listJobs.find((item) => item.id === row.id);
+  const statusChanged = previous !== row.status;
+  if (listRow && (listRow.status !== row.status || listRow.startTime !== row.startTime)) {
+    noteLiveRowChange(row.id, {
+      status: listRow.status !== row.status,
+      startTime: listRow.startTime !== row.startTime,
+      retryable: listRow.retryable !== row.retryable,
+    });
+  }
+
+  if (isActiveJobStatus(row.status)) {
+    patchJobCounts(row.id, row.downloadCount, row.skipCount);
+  } else {
+    updateJobStatus(row.id, row.status, row.exitCode, row.downloadCount, row.skipCount);
+  }
+
+  if (listRow && (statusChanged || listRow.startTime !== row.startTime)) {
+    Object.assign(listRow, row);
+  }
+  const job = detailJobs[row.id];
+  if (job) {
+    job.status = row.status;
+    job.startTime = row.startTime;
+    job.endTime = row.endTime;
+    job.retryable = row.retryable;
+    if (job.isVisible) {
+      void fetchJobDetails(row.id);
+    }
+  }
+  return statusChanged;
 }
 
 // The summary poll is too slow to catch a queued job that starts and
 // finishes between two polls, which would leave its row stuck on Waiting
-async function pollWaitingJobs(): Promise<void> {
-  const ids = waitingJobIdsToPoll();
+async function pollJobs(): Promise<void> {
+  if (livePaused) {
+    return;
+  }
+  const { running, waiting } = jobIdsToPoll();
+  const { ids, nextOffset } = pickPollBatch(running, waiting, MAX_JOB_POLL_IDS, jobPollOffset);
+  jobPollOffset = nextOffset;
   if (ids.length === 0) {
     return;
   }
@@ -1048,58 +1170,49 @@ async function pollWaitingJobs(): Promise<void> {
       }
     }
     for (const row of rows) {
-      if (row.status === 'waiting') {
-        continue;
-      }
-      changed = true;
-      const loaded = listJobs.find((item) => item.id === row.id);
-      if (loaded) {
-        noteLiveRowChange(row.id, {
-          status: loaded.status !== row.status,
-          startTime: loaded.startTime !== row.startTime,
-          retryable: loaded.retryable !== row.retryable,
-        });
-      }
-      if (row.status === 'running') {
-        markStartedLocally(row.id);
-        connectToJob(row.id, row);
-        continue;
-      }
-      updateJobStatus(row.id, row.status, row.exitCode, row.downloadCount, row.skipCount);
-      const listRow = listJobs.find((item) => item.id === row.id);
-      if (listRow) {
-        Object.assign(listRow, row);
-      }
+      changed = applyPolledRow(row) || changed;
     }
     if (changed) {
       void loadSummary();
     }
   } catch (error) {
-    logger.error('Failed to poll waiting jobs:', error);
+    logger.error('Failed to poll jobs:', error);
   }
 }
 
-function reconnectToRunningJobs(): void {
+function refreshActiveJobs(): void {
   if (!browser) {
     return;
   }
-
   for (const id of summary.runningJobIds) {
     markStartedLocally(id);
-    if (!detailJobs[id]?.eventSource) {
-      connectToJob(id, findListRow(id));
-    }
   }
+  syncStreams();
+  scheduleJobPoll();
+}
 
-  // Defensive: pick up any loaded rows marked running that the summary
-  // snapshot hasn't caught up with yet.
-  for (const row of listJobs) {
-    if (row.status === 'running' && !detailJobs[row.id]?.eventSource) {
-      connectToJob(row.id, row);
-    }
+function setLivePaused(paused: boolean): void {
+  if (livePaused === paused) {
+    return;
   }
+  livePaused = paused;
+  refreshActiveJobs();
+}
 
-  scheduleQueuePoll();
+function watchPageVisibility(): void {
+  let pauseTimer: ReturnType<typeof setTimeout> | undefined;
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(pauseTimer);
+    if (document.hidden) {
+      pauseTimer = setTimeout(() => setLivePaused(true), HIDDEN_PAGE_PAUSE_MS);
+    } else {
+      setLivePaused(false);
+    }
+  });
+}
+
+if (browser) {
+  watchPageVisibility();
 }
 
 /** Seeding starts a new view, so responses to requests made before it are dropped. */
@@ -1123,7 +1236,7 @@ function initializeWithJobs(
   listOffset = jobs.length;
 
   loadSummary()
-    .then(() => reconnectToRunningJobs())
+    .then(() => refreshActiveJobs())
     .catch((error) => logger.error('Failed to initialize jobs summary:', error));
 }
 
@@ -1144,7 +1257,8 @@ function showJob(jobId: string) {
   job.isVisible = true;
 
   if (isActiveJobStatus(job.status)) {
-    connectToJob(jobId);
+    syncStreams();
+    scheduleJobPoll();
   } else if (job.output.length === 0) {
     fetchJobDetails(jobId).catch((e) => logger.error(`Error fetching details for ${jobId}:`, e));
   }
@@ -1157,7 +1271,11 @@ function hideJob(jobId: string) {
   }
   job.isVisible = false;
 
-  if (!isActiveJobStatus(job.status)) {
+  if (isActiveJobStatus(job.status)) {
+    job.output = [];
+    syncStreams();
+    scheduleJobPoll();
+  } else {
     const { [jobId]: _removed, ...rest } = detailJobs;
     detailJobs = rest;
   }
@@ -1224,7 +1342,7 @@ export const jobStore = {
   toggleJobVisibility,
   showJob,
   hideJob,
-  reconnectToRunningJobs,
+  refreshActiveJobs,
   initializeWithJobs,
 
   showJobListModal: () => {
