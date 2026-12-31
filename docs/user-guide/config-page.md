@@ -224,14 +224,12 @@ gdluxx separates structural validation from its policy checks. Structural
 validation rejects malformed JSON, a root value that is not an object, and
 excessive nesting in both modes.
 
-Restricted mode also applies gdluxx's command and path restrictions. It rejects
-command-bearing `command` and `commands` keys, `exec` and `python`
-post-processors, and configured paths that are not confined to the allowed
-roots. Unrestricted mode removes these restrictions. The Docker path transform
-still runs before path handling in both modes.
+Unrestricted mode is the default and has no other policy checks. Restricted mode
+also applies gdluxx's command and path restrictions, listed below. The Docker
+path transform still runs before path handling in both modes.
 
-The structured `--exec` and `--exec-after` options run arbitrary commands and
-are available only in Unrestricted mode. See the
+The `--exec`, `--exec-after`, `--filter`, and `--chapter-filter` options can run
+commands and are available only in Unrestricted mode. See the
 [installation guide](../getting-started/installation.md#gallery-dl-policy) for
 the policy setting and its risks.
 
@@ -240,26 +238,49 @@ configuration or options should still be treated as a trusted administrator.
 
 ## Policy Checks in Restricted Mode
 
-Since gallery-dl runs with whatever `config.json` you save, gdluxx rejects a few
-settings that would let the config file itself run arbitrary code or write
-outside your data directory:
+These only apply if you've set `GDLUXX_GDL_POLICY=restricted`. Since gallery-dl
+runs with whatever `config.json` you save, gdluxx rejects settings that would
+let the config file itself run arbitrary code or write outside your data
+directory:
 
 - **`exec`/`python` post-processors**, and any `command`/`commands` key,
   anywhere in the file. These run a shell command or import a Python module when
   a job finishes.
+- **`exec` actions** in `actions`, `signals-actions`, or an `actions`
+  post-processor. Other actions are fine.
+- **Python expressions.** This covers `file-filter`, `post-filter`,
+  `child-filter`, `skip-filter`, and a post-processor's `filter`. It also covers
+  conditions in `filename`, `directory`, `base-directory`, and `part-directory`,
+  like `{"extension == 'mp4'": "..."}`. Use a plain value instead.
+- **Special format strings** that start with `\f`, such as `\fE` and `\fF`.
+  Normal ones like `{id}.{extension}` are fine.
+- **Settings that load code or more settings.** `subconfigs`, `input-files`,
+  `environment`, `globals`, `jinja`, `module-sources`, `config-file`,
+  `cmdline-args`, `raw-options`, `ffmpeg-location`, `mkvmerge-location`, and any
+  `module` other than `yt_dlp` or `youtube_dl`.
+- **A `user-agent` starting with `@`**, which launches a program to ask for its
+  user agent.
 - **Paths that resolve outside your data directory.** `base-directory`,
-  `part-directory`, `archive`, `path`, `cookies` (when given as a file path),
-  and `cache.file` must stay under gdluxx's data directory (or your
-  `DOWNLOAD_PATH`, if set. See the
+  `part-directory`, `archive`, `path`, `cookies` (a file or browser profile
+  path), `cookies-update`, `cache.file`, `logfile`, `unsupportedfile`,
+  `errorfile`, tag list files, and extra files for a `zip` post-processor must
+  stay under gdluxx's data directory (or your `DOWNLOAD_PATH`, if set. See the
   [install guide](../getting-started/installation.md#custom-download-location)).
   Values starting with `~` or containing `$`/`%` are also rejected, since
   gallery-dl would expand those after gdluxx has already validated the path.
+  `..` isn't allowed in `directory` or `filename`, and `ffmpeg-args` can't
+  contain full paths.
+
+The same goes for options in Site Rules, Schedules, and the Run page.
+`--cookies` has to point inside the data directory, `--filename` can't start
+with `\f`, and `--user-agent` can't start with `@`.
 
 A save that trips either policy check in Restricted mode is rejected with a 400
-and nothing is written. A `config.json` already on disk that trips a check (for
-example, one hand edited on the mounted volume) blocks every job until you fix
-and re-save it. gdluxx never silently rewrites or deletes it. In Unrestricted
-mode, these policy findings do not block saves or launches.
+and nothing is written. The error lists the settings that need changing. A
+`config.json` already on disk that trips a check (for example, one hand edited
+on the mounted volume) blocks every job until you fix and re-save it. gdluxx
+never silently rewrites or deletes it. In Unrestricted mode, these policy
+findings do not block saves or launches.
 
 ::: info Bare-metal downloads on a separate drive  
 If you're not running in Docker and your downloads or archives live outside

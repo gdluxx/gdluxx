@@ -103,8 +103,37 @@ fixes, so prefer fixing forward.
 
 ## After Upgrading
 
-Existing deployments continue using Restricted mode when `GDLUXX_GDL_POLICY` is
-unset. No action is required.
+::: warning Unrestricted mode is now the default
+
+If you never set `GDLUXX_GDL_POLICY`, gdluxx used to run in Restricted mode. It
+now runs in Unrestricted mode, where gallery-dl options and config settings can
+run commands. If your instance is reachable from the internet or other people
+can log in, set `GDLUXX_GDL_POLICY=restricted` before you upgrade. See
+[gallery-dl policy](./installation.md#gallery-dl-policy).
+
+:::
+
+In Unrestricted mode, gallery-dl also reads config files outside gdluxx if you
+have any, like `~/.config/gallery-dl/config.json`.
+
+If you use Restricted mode, it's stricter now. **If your saved config uses
+something that's now blocked, no jobs will run until you change it.** The error
+lists the settings to fix.
+
+- `--filter`, `--chapter-filter`, filter settings, and conditional `filename`,
+  `directory`, `base-directory`, and `part-directory` values are blocked.
+  gallery-dl runs these as Python, so they can run commands too.
+- Settings that load code or other config files are blocked, along with more
+  paths outside your data directory. See the
+  [full list](../user-guide/config-page.md#policy-checks-in-restricted-mode).
+- The example config used a few of these. If you saved it as your own config,
+  you'll need to edit it.
+- gallery-dl config files outside gdluxx are ignored. Move those settings into
+  gdluxx.
+
+Jobs that were waiting, and failed jobs you haven't retried, can't be started
+after this upgrade in either mode. Send those URLs again. Schedules keep working
+unless they use something that's now blocked.
 
 gdluxx now runs at most 5 jobs at once. Jobs submitted beyond that wait in a
 queue and start as running jobs finish. To allow more, set
@@ -112,14 +141,14 @@ queue and start as running jobs finish. To allow more, set
 Failed jobs from before the upgrade can't be retried with the Retry button,
 because they have no stored command; submit their URLs again instead.
 
-If you enable Unrestricted mode and later switch back to Restricted, saved
-config values, Schedules, and Site Rules are retained; nothing is deleted. Runs
-that use unavailable structured options are blocked until you remove those
-options or dismiss the inherited Site Rule options. Config policy violations
-must be edited and saved before jobs can run again.
+If you switch from Unrestricted mode to Restricted, saved config values,
+Schedules, and Site Rules are retained; nothing is deleted. Runs that use
+unavailable structured options are blocked until you remove those options or
+dismiss the inherited Site Rule options. Config policy violations must be edited
+and saved before jobs can run again.
 
-Switching back to Restricted does not undo changes that gallery-dl commands made
-to the host or container while Unrestricted mode was active.
+Switching to Restricted does not undo changes that gallery-dl commands made to
+the host or container while Unrestricted mode was active.
 
 - **Log in again.** Setting/changing `AUTH_SECRET` invalidated existing
   sessions; this is expected, one time.

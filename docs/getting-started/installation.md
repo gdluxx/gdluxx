@@ -136,36 +136,59 @@ way: `ghcr.io/gdluxx/gdluxx:<version>-ffmpeg`
 
 ### gallery-dl policy
 
-`GDLUXX_GDL_POLICY` is a server setting, not a per user preference. Restricted
-mode is the default. Leave the variable unset or empty, or set it to the exact
-value `restricted`. Restricted mode blocks gallery-dl settings and options that
-can run commands, and limits configured paths to the directories gdluxx normally
-allows.
+`GDLUXX_GDL_POLICY` is a server setting, not a per user preference. It decides
+how much of gallery-dl is available.
 
-Only the exact lowercase value `unrestricted` enables Unrestricted mode. Values
-are case-sensitive, and surrounding whitespace is significant. Any other
-non-empty value is treated as Restricted and logs a warning that does not
-include the invalid value.
+**Unrestricted mode is the default.** gdluxx is made for one person, so
+gallery-dl works the way it does on its own: every option and config setting is
+available, including `--exec`, filters, and paths outside the data directory.
+gallery-dl also reads its usual config files and gets the server's environment
+variables, apart from `AUTH_SECRET`.
 
-Unrestricted mode removes those command and path restrictions. This permits
-arbitrary commands through `--exec`, `--exec-after`, and command config keys,
-and permits configured paths outside the normally allowed directories.
+::: warning
+
+In Unrestricted mode, anyone who can log in to your gdluxx can run commands on
+the machine or container it runs in. Use Restricted mode if your instance is
+reachable from the internet or other people can log in.
+
+:::
+
+**Restricted mode:**
+
+- Blocks gallery-dl settings and options that can run commands or load code.
+  That includes `--filter`, `--chapter-filter`, filter settings, and conditional
+  values, since gallery-dl runs those as Python.
+- Limits configured paths to the directories gdluxx normally allows.
+- Ignores gallery-dl config files outside gdluxx, like
+  `~/.config/gallery-dl/config.json`. Move anything you need from those into the
+  gdluxx config editor.
+- Only passes gallery-dl the environment variables it needs, such as `PATH`,
+  `HOME`, and the proxy and certificate ones.
+
+The
+[config page guide](../user-guide/config-page.md#policy-checks-in-restricted-mode)
+has the full list of blocked settings.
+
 Structural JSON validation, Docker path rewriting, authentication, and other
-security controls remain unchanged. It's unlikely you need Restricted mode, but
-it's here and available if you do.
+security controls are the same in both modes.
 
-For Compose deployments, set the value in `.env`; the supplied
-`docker-compose.yml` passes it into the container:
+To use Restricted mode in a Compose deployment, set the value in `.env`; the
+supplied `docker-compose.yml` passes it into the container:
 
 ```dotenv
-GDLUXX_GDL_POLICY=unrestricted
+GDLUXX_GDL_POLICY=restricted
 ```
 
 For a direct deployment, set the variable in the process environment:
 
 ```bash
-export GDLUXX_GDL_POLICY=unrestricted
+export GDLUXX_GDL_POLICY=restricted
 ```
+
+Leaving the variable unset or empty, or setting it to `unrestricted`, gives you
+Unrestricted mode. Values are case-sensitive, and surrounding whitespace is
+significant. Anything else is treated as Restricted, in case it was a typo, and
+logs a warning that does not include the invalid value.
 
 The setting is read once during process startup. Recreate the container or
 direct process after changing the value.
