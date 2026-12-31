@@ -340,7 +340,9 @@ use Cookie Sync on a site (see [Cookies](#cookies) above).
 ## Keyboard Navigation
 
 - **Tab** - move between fields in the overlay
-- **Escape** - close the overlay, or close the lightbox/gallery if open
+- **Escape** - close whatever is on top (a menu, a help window, the lightbox,
+  the gallery or the overlay), one press at a time
+- **Up/Down arrows** - open a dropdown menu and move through its options
 - **Ctrl+Enter** - apply extraction selectors while focused in a selector field
 - Your configured overlay hotkey (default **Alt+L**) toggles the overlay from
   anywhere on the page
