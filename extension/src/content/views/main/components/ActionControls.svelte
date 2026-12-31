@@ -110,7 +110,7 @@
         </div>
         {#if !isValid}
           <span class="text-error absolute top-full left-0 mt-1 text-xs">
-            Invalid characters in folder name
+            Invalid folder name
           </span>
         {:else if autoFillFailedReason}
           <span class="text-error absolute top-full left-0 mt-1 text-xs">

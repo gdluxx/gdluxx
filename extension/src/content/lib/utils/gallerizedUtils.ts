@@ -11,11 +11,13 @@
 import { extr, extrIter } from './gallerizedExtract';
 import { extractAll } from './extract';
 import { isTargetedConfigValid } from '#src/shared/extractionProfiles';
+import { isPreviewUrl } from '#src/shared/urlProtocol';
 import type { ExtractionConfig, TargetedExtractionConfig } from '#src/content/types';
 
 export function resolveUrl(raw: string): string | null {
   try {
-    return new URL(raw.trim(), location.href).href;
+    const { href } = new URL(raw.trim(), location.href);
+    return isPreviewUrl(href) ? href : null;
   } catch {
     return null;
   }

@@ -102,7 +102,12 @@
     if (!options.applyAutoSubstitutions) return;
     if (!extractionProfiles.autoAppliedProfile || !extractionProfiles.hasActiveRules) return;
 
-    const result = extractionProfiles.applyToAll(links, images, linkCounts, imageCounts);
+    const result = extractionProfiles.applyToAll({
+      links,
+      images,
+      linkCounts,
+      imageCounts,
+    });
     if (result.modifiedCount === 0) return;
 
     extraction.setData({
@@ -114,13 +119,12 @@
   }
 
   function applySubs() {
-    const result = extractionProfiles.applyToSelected(
-      [...selection.selected],
+    const result = extractionProfiles.applyToSelected([...selection.selected], {
       links,
       images,
       linkCounts,
       imageCounts,
-    );
+    });
 
     extraction.setData({
       links: result.links,
@@ -141,7 +145,10 @@
       return;
     }
 
-    const result = extractionProfiles.resetModifications(links, images, linkCounts, imageCounts);
+    const result = extractionProfiles.resetModifications(
+      { links, images, linkCounts, imageCounts },
+      selection.selected,
+    );
     if (!result) return;
 
     extraction.setData({
@@ -155,6 +162,10 @@
 
   function shouldMergeAccumulated(): boolean {
     return accumulatorIsActive() && extractionProfiles.extraction.mode === 'targeted';
+  }
+
+  function mergeAccumulated() {
+    extraction.mergeImages(snapshot().filter((url) => !extractionProfiles.isReplaced(url)));
   }
 
   async function init() {
@@ -175,7 +186,7 @@
       await initializeExtraction();
     } finally {
       populate({ applyAutoSubstitutions: true });
-      if (shouldMergeAccumulated()) extraction.mergeImages(snapshot());
+      if (shouldMergeAccumulated()) mergeAccumulated();
     }
   }
   init();
@@ -200,7 +211,7 @@
   $effect(() => {
     const unsubscribe = onChange(() => {
       if (!shouldMergeAccumulated()) return;
-      extraction.mergeImages(snapshot());
+      mergeAccumulated();
     });
     return unsubscribe;
   });

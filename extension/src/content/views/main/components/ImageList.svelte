@@ -10,7 +10,8 @@
 
 <script lang="ts">
   import { Badge, Info } from '#components/ui';
-  import type { SubResult } from '#utils/substitution';
+  import { isHttpUrl } from '#src/shared/urlProtocol';
+  import type { UrlModification } from '#utils/substitutionSession';
   import type { SentStatus } from '#utils/storageSentHistory';
 
   const {
@@ -24,7 +25,7 @@
     onToggle,
     showImagePreviews = false,
     modifiedUrls = new Set<string>(),
-    urlModifications = new Map<string, SubResult>(),
+    urlModifications = new Map<string, UrlModification>(),
     applyToPreview = false,
     sentStatuses = new Map<string, SentStatus>(),
   }: {
@@ -38,7 +39,7 @@
     onToggle: (url: string) => void;
     showImagePreviews?: boolean;
     modifiedUrls?: ReadonlySet<string>;
-    urlModifications?: ReadonlyMap<string, SubResult>;
+    urlModifications?: ReadonlyMap<string, UrlModification>;
     applyToPreview?: boolean;
     sentStatuses?: ReadonlyMap<string, SentStatus>;
   } = $props();
@@ -112,16 +113,25 @@
               </th>
               <td class="pl-2 text-left">
                 <div class="flex items-center gap-2">
-                  <a
-                    href={url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="link link-hover link-primary break-all"
-                    class:text-sm={compact}
-                    onclick={(e) => e.stopPropagation()}
-                  >
-                    {url}
-                  </a>
+                  {#if isHttpUrl(url)}
+                    <a
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="link link-hover link-primary break-all"
+                      class:text-sm={compact}
+                      onclick={(e) => e.stopPropagation()}
+                    >
+                      {url}
+                    </a>
+                  {:else}
+                    <span
+                      class="break-all"
+                      class:text-sm={compact}
+                    >
+                      {url}
+                    </span>
+                  {/if}
                   {#if modifiedUrls.has(url)}
                     {#if urlModifications.has(url)}
                       <Badge
@@ -129,7 +139,7 @@
                         dismissible={false}
                         variant="accent"
                         size={compact ? 'xs' : 'sm'}
-                        title={`Original: ${urlModifications.get(url)?.initialUrl ?? ''}`}
+                        title={`Original: ${urlModifications.get(url)?.initialUrls.join(', ') ?? ''}`}
                       />
                     {/if}
                   {/if}

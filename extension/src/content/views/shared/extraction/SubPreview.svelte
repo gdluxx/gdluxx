@@ -29,7 +29,7 @@
   }: SubPreviewProps = $props();
 
   const hasSource = $derived(sourceCount > 0);
-  const isTruncatedSample = $derived(isSample && sampleTotal > sourceCount);
+  const isTruncatedSample = $derived(sampleTotal > sourceCount);
 </script>
 
 <div class="space-y-3">
@@ -59,7 +59,7 @@
           size="sm"
         />
         {#if isTruncatedSample}
-          of {sampleTotal} extracted URLs
+          of {sampleTotal} {isSample ? 'extracted URLs' : 'selected items'}
         {:else if isSample}
           extracted {sourceCount === 1 ? 'URL' : 'URLs'}
         {:else}

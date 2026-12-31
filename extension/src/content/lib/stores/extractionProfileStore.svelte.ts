@@ -57,7 +57,13 @@ import {
   type ProfileScope,
   type SaveExtractionProfileInput,
 } from '#utils/storageExtractionProfiles';
-import { applySubRules, createSubRule, type SubResult, type SubRule } from '#utils/substitution';
+import { compileSubRules, createSubRule, type SubRule } from '#utils/substitution';
+import {
+  createSubstitutionSession,
+  type SessionApplyResult,
+  type UrlLists,
+  type UrlModification,
+} from '#utils/substitutionSession';
 import {
   readIgnoredExtractionProfileIds,
   persistIgnoredExtractionProfileIds,
@@ -84,27 +90,6 @@ import {
   type OptionalProfileField,
 } from '#src/shared/extractionProfileFields';
 
-export interface ApplyResult {
-  links: string[];
-  images: string[];
-  linkCounts: Record<string, number>;
-  imageCounts: Record<string, number>;
-  newSelection: Set<string>;
-  modifiedCount: number;
-}
-
-export interface ResetResult {
-  links: string[];
-  images: string[];
-  linkCounts: Record<string, number>;
-  imageCounts: Record<string, number>;
-  newSelection: Set<string>;
-}
-
-interface ApplySubstitutionOptions {
-  notify?: boolean;
-}
-
 export function createExtractionProfileStore() {
   const syncId = createSyncId();
   let lastPersistedJson: string | null = null;
@@ -127,7 +112,8 @@ export function createExtractionProfileStore() {
   let allProfiles = $state<ExtractionProfile[]>([]);
 
   // URL modification tracking (from substitution pattern)
-  const urlModifications = new SvelteMap<string, SubResult>();
+  const substitutions = createSubstitutionSession();
+  const urlModifications = new SvelteMap<string, UrlModification>();
   const modifiedUrls = new SvelteSet<string>();
 
   // Remote backup
@@ -356,14 +342,13 @@ export function createExtractionProfileStore() {
     };
   }
 
-  function updateModificationTracking(url: string, result: SubResult | null) {
-    if (result === null) {
-      urlModifications.delete(url);
-      modifiedUrls.delete(url);
-      return;
+  function refreshModificationTracking() {
+    urlModifications.clear();
+    modifiedUrls.clear();
+    for (const [url, modification] of substitutions.modifications()) {
+      urlModifications.set(url, modification);
+      modifiedUrls.add(url);
     }
-    urlModifications.set(url, result);
-    modifiedUrls.add(url);
   }
 
   // Config setters
@@ -743,234 +728,79 @@ export function createExtractionProfileStore() {
 
   // URL modification (substitution)
 
-  function applyToSelected(
-    selectedUrls: string[],
-    links: string[],
-    images: string[],
-    linkCounts: Record<string, number>,
-    imageCounts: Record<string, number>,
-  ): ApplyResult {
+  function applyToSelected(selectedUrls: string[], lists: UrlLists): SessionApplyResult {
     if (!hasActiveRules()) {
       toastStore.info('Add an active substitution rule before applying.');
-      return {
-        links,
-        images,
-        linkCounts,
-        imageCounts,
-        newSelection: new SvelteSet(selectedUrls),
-        modifiedCount: 0,
-      };
+      return unchanged(lists, selectedUrls);
     }
     if (!selectedUrls.length) {
       toastStore.warning('No items selected. Please select URLs/images to apply substitutions.');
-      return {
-        links,
-        images,
-        linkCounts,
-        imageCounts,
-        newSelection: new SvelteSet(selectedUrls),
-        modifiedCount: 0,
-      };
+      return unchanged(lists, selectedUrls);
     }
 
-    const result = applySubstitutions(selectedUrls, links, images, linkCounts, imageCounts);
+    const result = applySubstitutions(selectedUrls, lists, selectedUrls);
+    const { modifiedCount, blockedCount } = result;
 
-    if (result.modifiedCount === 0) {
+    if (modifiedCount > 0) {
+      toastStore.success(
+        `Applied substitutions to ${modifiedCount} URL${modifiedCount === 1 ? '' : 's'}`,
+      );
+    }
+    if (blockedCount > 0) {
+      toastStore.warning(
+        `Left ${blockedCount} URL${blockedCount === 1 ? '' : 's'} alone, the result wouldn't be an HTTP/HTTPS URL`,
+      );
+    } else if (modifiedCount === 0) {
       toastStore.info('No URLs were modified by the substitution rules');
-      return result;
     }
-
-    toastStore.success(
-      `Applied substitutions to ${result.modifiedCount} URL${result.modifiedCount === 1 ? '' : 's'}`,
-    );
 
     return result;
   }
 
-  function applyToAll(
-    links: string[],
-    images: string[],
-    linkCounts: Record<string, number>,
-    imageCounts: Record<string, number>,
-    options: ApplySubstitutionOptions = {},
-  ): ApplyResult {
-    const allUrls = Array.from(new SvelteSet([...links, ...images]));
-    if (!hasActiveRules() || !allUrls.length) {
-      return {
-        links,
-        images,
-        linkCounts,
-        imageCounts,
-        newSelection: new SvelteSet<string>(),
-        modifiedCount: 0,
-      };
-    }
+  function applyToAll(lists: UrlLists): SessionApplyResult {
+    if (!hasActiveRules()) return unchanged(lists);
+    return applySubstitutions([...lists.links, ...lists.images], lists);
+  }
 
-    const result = applySubstitutions(allUrls, links, images, linkCounts, imageCounts);
-
-    if (options.notify && result.modifiedCount > 0) {
-      toastStore.success(
-        `Applied substitutions to ${result.modifiedCount} URL${result.modifiedCount === 1 ? '' : 's'}`,
-      );
-    }
-
-    return result;
+  function unchanged(lists: UrlLists, selectedUrls: string[] = []): SessionApplyResult {
+    return {
+      ...lists,
+      newSelection: new SvelteSet(selectedUrls),
+      modifiedCount: 0,
+      blockedCount: 0,
+    };
   }
 
   function applySubstitutions(
     urls: string[],
-    links: string[],
-    images: string[],
-    linkCounts: Record<string, number>,
-    imageCounts: Record<string, number>,
-  ): ApplyResult {
-    const nextSelected = new SvelteSet(urls);
-    const pendingModifications = new SvelteMap<string, SubResult>();
-    const pendingModifiedUrls = new SvelteSet<string>();
-
-    let linksChanged = false;
-    let imagesChanged = false;
-    let linkCountsChanged = false;
-    let imageCountsChanged = false;
-
-    const nextLinks = [...links];
-    const nextImages = [...images];
-    const nextLinkCounts = { ...linkCounts };
-    const nextImageCounts = { ...imageCounts };
-
-    for (const url of urls) {
-      const result = applySubRules(url, rules);
-      if (!result.modified) continue;
-
-      const existingMod = urlModifications.get(url);
-      if (existingMod) {
-        result.initialUrl = existingMod.initialUrl;
-        updateModificationTracking(url, null);
-      }
-
-      const revertedToInitial = existingMod && result.modifiedUrl === existingMod.initialUrl;
-
-      const imageIndex = images.indexOf(url);
-      if (imageIndex !== -1) {
-        nextImages[imageIndex] = result.modifiedUrl;
-        imagesChanged = true;
-        if (nextImageCounts[url]) {
-          nextImageCounts[result.modifiedUrl] = nextImageCounts[url];
-          delete nextImageCounts[url];
-          imageCountsChanged = true;
-        }
-      }
-
-      const linkIndex = links.indexOf(url);
-      if (linkIndex !== -1) {
-        nextLinks[linkIndex] = result.modifiedUrl;
-        linksChanged = true;
-        if (nextLinkCounts[url]) {
-          nextLinkCounts[result.modifiedUrl] = nextLinkCounts[url];
-          delete nextLinkCounts[url];
-          linkCountsChanged = true;
-        }
-      }
-
-      nextSelected.delete(url);
-      nextSelected.add(result.modifiedUrl);
-
-      if (!revertedToInitial) {
-        pendingModifications.set(result.modifiedUrl, result);
-        pendingModifiedUrls.add(result.modifiedUrl);
-      } else {
-        updateModificationTracking(result.modifiedUrl, null);
-      }
-    }
-
-    if (linksChanged) links = nextLinks;
-    if (imagesChanged) images = nextImages;
-    if (linkCountsChanged) linkCounts = nextLinkCounts;
-    if (imageCountsChanged) imageCounts = nextImageCounts;
-
-    if (!pendingModifications.size) {
-      return {
-        links,
-        images,
-        linkCounts,
-        imageCounts,
-        newSelection: nextSelected,
-        modifiedCount: 0,
-      };
-    }
-
-    for (const [key, value] of pendingModifications) {
-      updateModificationTracking(key, value);
-    }
-
-    const modifiedCount = pendingModifiedUrls.size;
-
-    return { links, images, linkCounts, imageCounts, newSelection: nextSelected, modifiedCount };
+    lists: UrlLists,
+    selectedUrls: string[] = [],
+  ): SessionApplyResult {
+    const result = substitutions.apply(
+      lists,
+      urls,
+      new SvelteSet(selectedUrls),
+      compileSubRules(rules),
+    );
+    refreshModificationTracking();
+    return result;
   }
 
-  function resetModifications(
-    links: string[],
-    images: string[],
-    linkCounts: Record<string, number>,
-    imageCounts: Record<string, number>,
-  ): ResetResult | null {
+  function resetModifications(lists: UrlLists, selected: ReadonlySet<string>) {
     if (modifiedUrls.size === 0) {
       toastStore.info('No modifications to reset');
       return null;
     }
 
-    const nextSelected = new SvelteSet<string>();
-    let linksChanged = false;
-    let imagesChanged = false;
-    let linkCountsChanged = false;
-    let imageCountsChanged = false;
-
-    const nextLinks = [...links];
-    const nextImages = [...images];
-    const nextLinkCounts = { ...linkCounts };
-    const nextImageCounts = { ...imageCounts };
-
-    for (const [currentMod, result] of urlModifications) {
-      const imageIndex = images.indexOf(currentMod);
-      if (imageIndex !== -1) {
-        nextImages[imageIndex] = result.initialUrl;
-        imagesChanged = true;
-        if (nextImageCounts[currentMod]) {
-          nextImageCounts[result.initialUrl] = nextImageCounts[currentMod];
-          delete nextImageCounts[currentMod];
-          imageCountsChanged = true;
-        }
-      }
-
-      const linkIndex = links.indexOf(currentMod);
-      if (linkIndex !== -1) {
-        nextLinks[linkIndex] = result.initialUrl;
-        linksChanged = true;
-        if (nextLinkCounts[currentMod]) {
-          nextLinkCounts[result.initialUrl] = nextLinkCounts[currentMod];
-          delete nextLinkCounts[currentMod];
-          linkCountsChanged = true;
-        }
-      }
-
-      nextSelected.add(result.initialUrl);
-    }
-
-    if (linksChanged) links = nextLinks;
-    if (imagesChanged) images = nextImages;
-    if (linkCountsChanged) linkCounts = nextLinkCounts;
-    if (imageCountsChanged) imageCounts = nextImageCounts;
-
-    urlModifications.clear();
-    modifiedUrls.clear();
+    const result = substitutions.reset(lists, selected);
+    refreshModificationTracking();
     toastStore.info('All modifications reset');
-
-    return { links, images, linkCounts, imageCounts, newSelection: nextSelected };
+    return result;
   }
 
   function clearModifications() {
-    urlModifications.clear();
-    modifiedUrls.clear();
+    substitutions.clear();
+    refreshModificationTracking();
   }
 
   // Gallery defaults
@@ -1386,6 +1216,7 @@ export function createExtractionProfileStore() {
     },
 
     // URL modification tracking
+    isReplaced: substitutions.isReplaced,
     get urlModifications() {
       return urlModifications;
     },

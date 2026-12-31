@@ -16,7 +16,7 @@ import { sendUrls } from '#utils/gdluxxApi';
 import { snapshot } from '#utils/scrollAccumulator';
 import { dedupeAppend } from '#utils/dedupeAppend';
 import { DEFAULT_GALLERY_CONFIG } from '#utils/storageExtractionProfiles';
-import { applySubRules } from '#utils/substitution';
+import { substituteAll } from '#utils/substitution';
 import type { ExtractionConfig } from '#src/content/types';
 import type { SubRule } from '#utils/substitution';
 import browser from 'webextension-polyfill';
@@ -93,15 +93,7 @@ export function createGallerizedStore(
     toggleGallery(): void {
       if (urls === null) {
         const discovered = [...discoverImages(getExtraction()), ...snapshot()];
-        const rules = getRules();
-        const mapped =
-          rules.length > 0
-            ? discovered.map((url) => {
-                const result = applySubRules(url, rules);
-                return result.modified ? result.modifiedUrl : url;
-              })
-            : discovered;
-        urls = [...new SvelteSet(mapped)];
+        urls = [...new SvelteSet(substituteAll(discovered, getRules()))];
       }
       open = !open;
       if (!open) lightboxOpen = false;
@@ -109,15 +101,7 @@ export function createGallerizedStore(
 
     addUrls(newUrls: string[]): void {
       if (urls === null || newUrls.length === 0) return;
-      const rules = getRules();
-      const mapped =
-        rules.length > 0
-          ? newUrls.map((raw) => {
-              const result = applySubRules(raw, rules);
-              return result.modified ? result.modifiedUrl : raw;
-            })
-          : newUrls;
-      const { merged, additions } = dedupeAppend(urls, mapped);
+      const { merged, additions } = dedupeAppend(urls, substituteAll(newUrls, getRules()));
       if (additions.length > 0) urls = merged;
     },
 

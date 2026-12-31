@@ -10,7 +10,7 @@
 
 <script lang="ts">
   import { Badge, Info } from '#components/ui';
-  import type { SubResult } from '#utils/substitution';
+  import type { UrlModification } from '#utils/substitutionSession';
   import type { SentStatus } from '#utils/storageSentHistory';
 
   const {
@@ -20,7 +20,7 @@
     compact = false,
     onToggle,
     modifiedUrls = new Set<string>(),
-    urlModifications = new Map<string, SubResult>(),
+    urlModifications = new Map<string, UrlModification>(),
     sentStatuses = new Map<string, SentStatus>(),
   }: {
     links?: string[];
@@ -29,7 +29,7 @@
     compact?: boolean;
     onToggle: (url: string) => void;
     modifiedUrls?: ReadonlySet<string>;
-    urlModifications?: ReadonlyMap<string, SubResult>;
+    urlModifications?: ReadonlyMap<string, UrlModification>;
     sentStatuses?: ReadonlyMap<string, SentStatus>;
   } = $props();
 
@@ -104,7 +104,7 @@
                         dismissible={false}
                         variant="accent"
                         size={compact ? 'xs' : 'sm'}
-                        title={`Original: ${urlModifications.get(url)?.initialUrl ?? ''}`}
+                        title={`Original: ${urlModifications.get(url)?.initialUrls.join(', ') ?? ''}`}
                       />
                     {/if}
                   {/if}

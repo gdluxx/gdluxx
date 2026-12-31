@@ -13,6 +13,8 @@
 // split exists because the extension workspace has no jsdom, so only this
 // half is unit-testable.
 
+import { isHttpUrl } from './urlProtocol';
+
 export const FALLBACK_URLS_CAPABILITY = 'external.fallbackUrls';
 
 export const MAX_FALLBACK_URLS = 200;
@@ -42,15 +44,7 @@ export function sanitizeFallbackUrls(raw: readonly string[], limit: number): str
     if (typeof value !== 'string') continue;
 
     const trimmed = value.trim();
-    if (!trimmed || seen.has(trimmed)) continue;
-
-    let protocol: string;
-    try {
-      protocol = new URL(trimmed).protocol;
-    } catch {
-      continue;
-    }
-    if (protocol !== 'http:' && protocol !== 'https:') continue;
+    if (seen.has(trimmed) || !isHttpUrl(trimmed)) continue;
 
     seen.add(trimmed);
     out.push(trimmed);

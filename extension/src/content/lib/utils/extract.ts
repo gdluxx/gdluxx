@@ -172,9 +172,28 @@ function collectImageUrls(images: HTMLImageElement[]): string[] {
   return urls;
 }
 
-function parseSrcSet(srcset: string): string[] {
-  return srcset
-    .split(',')
-    .map((entry) => entry.trim().split(/\s+/)[0])
-    .filter(Boolean);
+// Commas are fine inside a URL or parens, so splitting on every comma breaks CDN links
+export function parseSrcSet(srcset: string): string[] {
+  const urls: string[] = [];
+  let rest = srcset;
+
+  while ((rest = rest.replace(/^[\s,]+/, ''))) {
+    const token = /^\S+/.exec(rest)?.[0] ?? '';
+    const url = token.replace(/,+$/, '');
+    urls.push(url);
+    rest = rest.slice(token.length);
+    if (url === token) rest = skipDescriptors(rest);
+  }
+
+  return urls;
+}
+
+function skipDescriptors(text: string): string {
+  let inParens = false;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '(') inParens = true;
+    else if (text[i] === ')') inParens = false;
+    else if (text[i] === ',' && !inParens) return text.slice(i + 1);
+  }
+  return '';
 }

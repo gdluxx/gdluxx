@@ -22,6 +22,7 @@ import type { CompatRefreshReason, CompatRefreshResult } from '#src/background/s
 import { loadSettings, saveSettings } from '#utils/persistence';
 import type { ExtractionBundle } from '#src/content/types';
 import { expandJobResults } from '#src/shared/jobResults';
+import { HTTP_ONLY_MESSAGE, isHttpUrl } from '#src/shared/urlProtocol';
 import { randomUuid } from '#src/shared/uuid';
 import { recordSentUrls } from '#utils/storageSentHistory';
 
@@ -224,6 +225,30 @@ export async function sendUrls(
     return { success: false, error: 'No URLs to send' };
   }
 
+  const sendable = urls.filter(isHttpUrl);
+  if (!sendable.length) {
+    return { success: false, error: HTTP_ONLY_MESSAGE };
+  }
+
+  const result = await sendHttpUrls(sendable, customDirectory, siteDirectory);
+  const skipped = urls.length - sendable.length;
+  if (!result.success || !result.data || skipped === 0) return result;
+
+  const rejected = urls
+    .filter((url) => !isHttpUrl(url))
+    .map((url) => ({ url, success: false, error: HTTP_ONLY_MESSAGE }));
+  return {
+    ...result,
+    message: `${result.message ?? 'URLs sent'} (${skipped} skipped, not HTTP/HTTPS)`,
+    data: { overallSuccess: false, results: [...result.data.results, ...rejected] },
+  };
+}
+
+async function sendHttpUrls(
+  urls: string[],
+  customDirectory?: string,
+  siteDirectory?: string,
+): Promise<ApiResult<ExternalSendResponse>> {
   const settings = await loadSettings();
   const limit = clamp(settings.maxBatchUrls || 200, 1, 10000);
 

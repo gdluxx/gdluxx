@@ -46,6 +46,16 @@ describe('pickCustomDirectory', () => {
     );
   });
 
+  test.each(['.', '..', '. .', ' .. '])('manual %j falls through to resolved', (value) => {
+    expect(pickCustomDirectory({ enabled: true, value }, 'resolved-dir', false)).toBe(
+      'resolved-dir',
+    );
+  });
+
+  test.each(['.hidden', 'vol. 2', 'a..b'])('manual %j is still fine', (value) => {
+    expect(pickCustomDirectory({ enabled: true, value }, null, false)).toBe(value);
+  });
+
   test('optedOut suppresses resolved but not manual', () => {
     expect(pickCustomDirectory({ enabled: true, value: 'manual-dir' }, 'resolved-dir', true)).toBe(
       'manual-dir',

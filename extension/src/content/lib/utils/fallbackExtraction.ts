@@ -17,7 +17,7 @@ import {
 } from '#src/shared/extractionFallback';
 import { discoverImages } from './gallerizedUtils';
 import { requestCompatRefresh } from './gdluxxApi';
-import { applySubRules } from './substitution';
+import { substituteAll } from './substitution';
 
 export interface FallbackCollection {
   urls: string[];
@@ -34,16 +34,7 @@ export async function collectFallbackUrls(
     const discovered = discoverImages(profile.extraction);
     if (discovered.length === 0) return EMPTY;
 
-    const rules = profile.rules;
-    const mapped =
-      rules.length > 0
-        ? discovered.map((url) => {
-            const result = applySubRules(url, rules);
-            return result.modified ? result.modifiedUrl : url;
-          })
-        : discovered;
-
-    const urls = sanitizeFallbackUrls(mapped, limit);
+    const urls = sanitizeFallbackUrls(substituteAll(discovered, profile.rules), limit);
     if (urls.length === 0) return EMPTY;
 
     const compat = await getServerCompat();

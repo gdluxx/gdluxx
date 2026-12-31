@@ -10,6 +10,8 @@
 
 import type { ExtractionBundle } from '#src/content/types';
 import type { OptionalProfileField } from '#src/shared/extractionProfileFields';
+import { expandJobResults } from '#src/shared/jobResults';
+import { HTTP_ONLY_MESSAGE, isHttpUrl } from '#src/shared/urlProtocol';
 
 export interface ProfilesBundle {
   version: number;
@@ -273,6 +275,35 @@ export async function proxyPing(
   }
 }
 
+function summariseSend(
+  urls: string[],
+  data: ExternalSendResponse | undefined,
+): ProxyApiResult<ExternalSendResponse> {
+  // Older servers just say it worked and leave the results out
+  const results: BatchUrlResult[] = Array.isArray(data?.results)
+    ? data.results
+    : urls.map((url) => ({ url, success: true }));
+  const outcomes = expandJobResults(urls, results);
+  const accepted = outcomes.filter((item) => item.success).length;
+  const failed = outcomes.length - accepted;
+
+  if (accepted === 0) {
+    return {
+      success: false,
+      error: outcomes.find((item) => item.error)?.error ?? 'gdluxx did not accept any URLs',
+    };
+  }
+
+  return {
+    success: true,
+    message:
+      failed > 0
+        ? `Sent ${accepted} of ${outcomes.length} URLs to gdluxx, ${failed} failed`
+        : `Successfully sent ${accepted} URL${accepted === 1 ? '' : 's'} to gdluxx`,
+    data: { overallSuccess: failed === 0, results },
+  };
+}
+
 export async function proxyCommand(
   serverUrl: string,
   apiKey: string,
@@ -281,6 +312,10 @@ export async function proxyCommand(
   siteDirectory?: string,
   fallbackUrls?: string[],
 ): Promise<ProxyApiResult<ExternalSendResponse>> {
+  if (!urls.every(isHttpUrl)) {
+    return { success: false, error: HTTP_ONLY_MESSAGE };
+  }
+
   try {
     const body: {
       urls: string[];
@@ -329,16 +364,7 @@ export async function proxyCommand(
       return envelopeFailureResult(response, payload.error ?? 'Failed to send URLs');
     }
 
-    const batchResult = payload.data;
-    const successCount = Array.isArray(batchResult?.results)
-      ? batchResult.results.filter((item) => item?.success).length
-      : urls.length;
-
-    return {
-      success: true,
-      message: `Successfully sent ${successCount} URL${successCount === 1 ? '' : 's'} to gdluxx`,
-      data: batchResult ?? { overallSuccess: false, results: [] },
-    };
+    return summariseSend(urls, payload.data);
   } catch (error) {
     return networkError(error);
   }

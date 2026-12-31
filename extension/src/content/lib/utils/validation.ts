@@ -31,11 +31,14 @@ export const DIRECTORY_NAME_PATTERN = /^[a-zA-Z0-9_\-. ]+$/;
 // Complement of the character class in DIRECTORY_NAME_PATTERN - keep in sync.
 const DIRECTORY_NAME_DISALLOWED = /[^a-zA-Z0-9_\-. ]/g;
 
+// Stuff like ".." would climb out of the download folder
+const DOTS_ONLY = /^[. ]+$/;
+
 const MAX_DIRECTORY_NAME_LENGTH = 255;
 
 export function isValidDirectoryName(name: string): boolean {
   const trimmed = name.trim();
-  return !trimmed || DIRECTORY_NAME_PATTERN.test(trimmed);
+  return !trimmed || (DIRECTORY_NAME_PATTERN.test(trimmed) && !DOTS_ONLY.test(trimmed));
 }
 
 // Mirrors the server's `siteDirectory` schema in
@@ -60,6 +63,6 @@ export function sanitizeDirectoryName(raw: string): string {
   const collapsed = raw.trim().replace(/\s+/g, ' ');
   const stripped = collapsed.replace(DIRECTORY_NAME_DISALLOWED, '').replace(/\s+/g, ' ').trim();
   const clamped = stripped.slice(0, MAX_DIRECTORY_NAME_LENGTH).trim();
-  if (!clamped || /^[. ]+$/.test(clamped)) return '';
+  if (!clamped || DOTS_ONLY.test(clamped)) return '';
   return clamped;
 }

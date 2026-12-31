@@ -119,14 +119,15 @@
   const selectedCount = $derived(selectedItems.size);
   const modifiedCount = $derived(modifiedUrls.size);
   const isPreviewSample = $derived(selectedCount === 0 && allExtractedUrls.length > 0);
-  const previewSourceUrls = $derived(
-    isPreviewSample ? allExtractedUrls.slice(0, PREVIEW_SAMPLE_LIMIT) : Array.from(selectedItems),
+  const previewCandidates = $derived(
+    isPreviewSample ? allExtractedUrls : Array.from(selectedItems),
   );
+  const previewSourceUrls = $derived(previewCandidates.slice(0, PREVIEW_SAMPLE_LIMIT));
   const previewSummary = $derived(summarisePreview(previewSourceUrls, rules, 5));
   const previewItems = $derived(previewSummary.items);
   const previewCount = $derived(previewSummary.changedCount);
   const previewSourceCount = $derived(previewSourceUrls.length);
-  const previewSampleTotal = $derived(isPreviewSample ? allExtractedUrls.length : 0);
+  const previewSampleTotal = $derived(previewCandidates.length);
 </script>
 
 <AdvancedSection

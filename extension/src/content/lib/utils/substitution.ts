@@ -8,6 +8,8 @@
  * as published by the Free Software Foundation.
  */
 
+import { isHttpUrl } from '#src/shared/urlProtocol';
+
 export interface SubRule {
   id: string;
   pattern: string;
@@ -18,10 +20,10 @@ export interface SubRule {
 }
 
 export interface SubResult {
-  initialUrl: string;
-  originalUrl: string;
   modifiedUrl: string;
   modified: boolean;
+  // the rules turned it into something that isn't a web link, so it was left alone
+  blocked: boolean;
   rulesApplied: string[];
 }
 
@@ -87,34 +89,44 @@ export function validateRegexPattern(
   }
 }
 
-export function applySubRules(url: string, rules: SubRule[]): SubResult {
-  const sorted = [...rules]
+export type Substitute = (url: string) => SubResult;
+
+export function compileSubRules(rules: readonly SubRule[]): Substitute {
+  const compiled: { id: string; regex: RegExp; replacement: string }[] = [];
+  const active = rules
     .filter((rule) => rule.enabled && rule.pattern.trim())
     .sort((a, b) => a.order - b.order);
 
-  let current = url;
-  const rulesApplied: string[] = [];
-
-  for (const rule of sorted) {
+  for (const { id, pattern, flags, replacement } of active) {
     try {
-      const regex = new RegExp(rule.pattern, normaliseFlags(rule.flags));
-      const next = current.replace(regex, rule.replacement);
-      if (next !== current) {
-        rulesApplied.push(rule.id);
-        current = next;
-      }
+      compiled.push({ id, regex: new RegExp(pattern, normaliseFlags(flags)), replacement });
     } catch (error) {
-      console.error(`Substitution rule ${rule.id} failed:`, error);
+      console.error(`Substitution rule ${id} failed:`, error);
     }
   }
 
-  return {
-    initialUrl: url,
-    originalUrl: url,
-    modifiedUrl: current,
-    modified: current !== url,
-    rulesApplied,
+  return (url) => {
+    let current = url;
+    const rulesApplied: string[] = [];
+
+    for (const { id, regex, replacement } of compiled) {
+      const next = current.replace(regex, replacement);
+      if (next !== current) {
+        rulesApplied.push(id);
+        current = next;
+      }
+    }
+
+    if (current !== url && !isHttpUrl(current)) {
+      return { modifiedUrl: url, modified: false, blocked: true, rulesApplied: [] };
+    }
+    return { modifiedUrl: current, modified: current !== url, blocked: false, rulesApplied };
   };
+}
+
+export function substituteAll(urls: string[], rules: readonly SubRule[]): string[] {
+  const substitute = compileSubRules(rules);
+  return urls.map((url) => substitute(url).modifiedUrl);
 }
 
 export function summarisePreview(
@@ -127,9 +139,10 @@ export function summarisePreview(
     return { items, changedCount: 0, scanned: 0 };
   }
 
+  const substitute = compileSubRules(rules);
   let changedCount = 0;
   for (const url of urls) {
-    const result = applySubRules(url, rules);
+    const result = substitute(url);
     if (!result.modified) continue;
     changedCount += 1;
     if (items.length < limit) {
