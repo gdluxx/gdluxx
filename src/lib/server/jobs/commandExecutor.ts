@@ -15,6 +15,7 @@ import { jobQueue } from './jobQueue';
 import { buildQueuedExecution, type QueuedExecutionInput } from './queuedExecution';
 import { serverLogger as logger } from '$lib/server/logger';
 import { GALLERY_DL_MODE } from '$lib/server/galleryDlMode';
+import { galleryDlConfigArgs, galleryDlEnv } from '$lib/server/galleryDlProcess';
 import { PATHS, TERMINAL } from '$lib/server/constants';
 import { redactSensitiveArgs } from '$lib/server/validation/option-validation';
 import { createJobCookieFile, type JobCookieFile } from '$lib/server/cookieFileManager';
@@ -147,7 +148,7 @@ async function startGalleryDlCommand(
     await assertConfigFileSafeForExecution();
 
     cookies = await prepareCookies(jobId, [url], cliArgs);
-    const processArgs = [...withCookieArgs(cliArgs, cookies), '--config', PATHS.CONFIG_FILE, url];
+    const processArgs = [...withCookieArgs(cliArgs, cookies), ...galleryDlConfigArgs(), url];
 
     logger.info(
       `Starting gallery-dl process for job ${jobId} with args:`,
@@ -159,7 +160,7 @@ async function startGalleryDlCommand(
       cols: TERMINAL.COLS,
       rows: TERMINAL.ROWS,
       cwd: process.cwd(),
-      env: { ...process.env, NO_COLOR: '0', TERM: TERMINAL.NAME },
+      env: galleryDlEnv({ NO_COLOR: '0', TERM: TERMINAL.NAME }),
     });
 
     if (!(await attachProcess(jobId, ptyProcess, cookies))) {
@@ -276,12 +277,7 @@ async function startGalleryDlBatchCommand(
       Boolean(u),
     );
     cookies = await prepareCookies(jobId, cookieCandidates, cliArgs);
-    const processArgs = [
-      ...withCookieArgs(cliArgs, cookies),
-      '--config',
-      PATHS.CONFIG_FILE,
-      ...urls,
-    ];
+    const processArgs = [...withCookieArgs(cliArgs, cookies), ...galleryDlConfigArgs(), ...urls];
 
     logger.info(`Starting gallery-dl batch process for job ${jobId} with ${urls.length} URL(s)`);
 
@@ -290,7 +286,7 @@ async function startGalleryDlBatchCommand(
       cols: TERMINAL.COLS,
       rows: TERMINAL.ROWS,
       cwd: process.cwd(),
-      env: { ...process.env, NO_COLOR: '0', TERM: TERMINAL.NAME },
+      env: galleryDlEnv({ NO_COLOR: '0', TERM: TERMINAL.NAME }),
     });
 
     if (!(await attachProcess(jobId, ptyProcess, cookies))) {

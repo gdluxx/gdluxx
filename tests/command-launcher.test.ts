@@ -10,6 +10,10 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+vi.hoisted(() => {
+  process.env.GDLUXX_GDL_POLICY = 'restricted';
+});
+
 vi.mock('$lib/server/logger', () => ({
   serverLogger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));

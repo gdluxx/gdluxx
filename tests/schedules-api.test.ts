@@ -13,6 +13,10 @@ import type { RequestHandler } from '@sveltejs/kit';
 import type { CreateScheduleInput } from '../src/lib/server/schedules/scheduleManager';
 import { MAX_SCHEDULES_PER_USER } from '../src/lib/server/validation/schedules-validation';
 
+vi.hoisted(() => {
+  process.env.GDLUXX_GDL_POLICY = 'restricted';
+});
+
 const ORIGINAL_GALLERY_DL_MODE = process.env.GDLUXX_GDL_POLICY;
 
 const { db } = await vi.hoisted(async () => {

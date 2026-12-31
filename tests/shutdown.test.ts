@@ -40,7 +40,7 @@ async function runningJob(): Promise<string> {
   const url = 'https://example.test/a';
   const id = await jobManager.createQueuedJob(
     url,
-    { version: 1, policy: 'restricted', kind: 'single', url, cliArgs: [] },
+    { version: 2, policy: 'restricted', kind: 'single', url, cliArgs: [] },
     { kind: 'web' },
   );
   db.prepare("UPDATE jobs SET status = 'running' WHERE id = ?").run(id);
@@ -131,7 +131,7 @@ describe('shutting down', () => {
     const url = 'https://example.test/a';
     const id = await jobManager.createQueuedJob(
       url,
-      { version: 1, policy: 'restricted', kind: 'single', url, cliArgs: [] },
+      { version: 2, policy: 'restricted', kind: 'single', url, cliArgs: [] },
       { kind: 'web' },
     );
     queue.capacityChanged();

@@ -36,7 +36,7 @@ async function queuedJob(): Promise<string> {
   const url = 'https://example.test/a';
   return jobManager.createQueuedJob(
     url,
-    { version: 1, policy: 'restricted', kind: 'single', url, cliArgs: [] },
+    { version: 2, policy: 'restricted', kind: 'single', url, cliArgs: [] },
     { kind: 'web' },
   );
 }

@@ -121,7 +121,7 @@ interface RunningFixture {
 async function runningJob(url: string): Promise<RunningFixture> {
   const id = await jobManager.createQueuedJob(
     url,
-    { version: 1, policy: 'restricted', kind: 'single', url, cliArgs: [] },
+    { version: 2, policy: 'restricted', kind: 'single', url, cliArgs: [] },
     { kind: 'web' },
   );
   const startTime = Date.now();
@@ -337,7 +337,7 @@ describe('DELETE /api/jobs', () => {
     const id = await jobManager.createQueuedJob(
       'https://example.test/starting',
       {
-        version: 1,
+        version: 2,
         policy: 'restricted',
         kind: 'single',
         url: 'https://example.test/starting',

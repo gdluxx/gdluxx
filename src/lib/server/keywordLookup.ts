@@ -11,6 +11,7 @@
 import { execFile, type ChildProcess } from 'node:child_process';
 import type { Socket } from 'node:net';
 import { PATHS } from '$lib/server/constants';
+import { galleryDlEnv } from '$lib/server/galleryDlProcess';
 
 const MAX_LOOKUPS = 3;
 const LOOKUP_TIMEOUT_MS = 30_000;
@@ -63,7 +64,7 @@ export function runKeywordLookup(
     const child = execFile(
       PATHS.BIN_FILE,
       args,
-      { maxBuffer: MAX_OUTPUT_BYTES },
+      { maxBuffer: MAX_OUTPUT_BYTES, env: galleryDlEnv() },
       (error, stdout, stderr) => {
         clearTimeout(timer);
         signal.removeEventListener('abort', hangUp);

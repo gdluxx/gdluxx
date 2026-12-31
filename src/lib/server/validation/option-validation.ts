@@ -12,7 +12,11 @@ import { z } from 'zod';
 import optionsData from '$lib/assets/options.json';
 import type { Option, OptionsData } from '$lib/types/options';
 import { serverLogger as logger } from '$lib/server/logger';
-import { assertOptionIdsAllowed, PROHIBITED_OPTION_IDS } from '$lib/server/validation/exec-policy';
+import {
+  assertOptionIdsAllowed,
+  assertOptionValueAllowed,
+  PROHIBITED_OPTION_IDS,
+} from '$lib/server/validation/exec-policy';
 
 const validOptions = new Map<string, Option>();
 Object.values(optionsData as OptionsData).forEach((category) => {
@@ -82,6 +86,7 @@ export function validateAndBuildCliArgs(argsMap: Map<string, unknown>): string[]
         cliArgs.push(option.command);
       }
     } else {
+      assertOptionValueAllowed(optionId, validatedValue);
       cliArgs.push(option.command, validatedValue);
     }
   }

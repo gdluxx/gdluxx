@@ -14,10 +14,10 @@ export function resolveGalleryDlMode(raw: string | undefined): {
   mode: GalleryDlMode;
   invalid: boolean;
 } {
-  if (raw === 'unrestricted') {
+  if (raw === undefined || raw === '' || raw === 'unrestricted') {
     return { mode: 'unrestricted', invalid: false };
   }
-  if (raw === undefined || raw === '' || raw === 'restricted') {
+  if (raw === 'restricted') {
     return { mode: 'restricted', invalid: false };
   }
   return { mode: 'restricted', invalid: true };
@@ -28,4 +28,4 @@ const resolvedGalleryDlMode = resolveGalleryDlMode(process.env.GDLUXX_GDL_POLICY
 export const GALLERY_DL_MODE: GalleryDlMode = resolvedGalleryDlMode.mode;
 export const GALLERY_DL_MODE_INVALID: boolean = resolvedGalleryDlMode.invalid;
 export const GALLERY_DL_MODE_INVALID_WARNING =
-  "Invalid GDLUXX_GDL_POLICY value. Only the exact value 'unrestricted' enables Unrestricted mode; this process is running Restricted.";
+  "Invalid GDLUXX_GDL_POLICY value. Use exactly 'restricted' or 'unrestricted'; this process is running Restricted.";

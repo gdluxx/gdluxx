@@ -16,6 +16,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { CreateScheduleInput } from '../src/lib/server/schedules/scheduleManager';
 
+vi.hoisted(() => {
+  process.env.GDLUXX_GDL_POLICY = 'restricted';
+});
+
 const { db } = await vi.hoisted(async () => {
   const { default: Database } = await import('better-sqlite3');
   const { readFileSync } = await import('node:fs');

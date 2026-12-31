@@ -21,6 +21,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CreateScheduleInput } from '../src/lib/server/schedules/scheduleManager';
 
+vi.hoisted(() => {
+  process.env.GDLUXX_GDL_POLICY = 'restricted';
+});
+
 process.env.AUTH_SECRET = 'ab'.repeat(32);
 
 const { db } = await vi.hoisted(async () => {

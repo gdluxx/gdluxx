@@ -11,9 +11,9 @@
 import { z } from 'zod';
 import type { GalleryDlMode } from '$lib/types/gallery-dl-mode';
 
-// Bump whenever PROHIBITED_OPTION_IDS gets stricter. stored payloads replay
-// their argv without re-validation, so older versions must be refused.
-export const QUEUED_EXECUTION_VERSION = 1;
+// Bump whenever the option rules in exec-policy get stricter. Stored payloads
+// replay their argv without re-validation, so older versions must be refused.
+export const QUEUED_EXECUTION_VERSION = 2;
 
 const queuedExecutionSchema = z.object({
   version: z.literal(QUEUED_EXECUTION_VERSION),

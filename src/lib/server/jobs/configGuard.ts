@@ -15,11 +15,10 @@ import path from 'node:path';
 import { PATHS } from '$lib/server/constants';
 import { serverLogger as logger } from '$lib/server/logger';
 import {
-  ConfigExecutionBlockedError,
   ExecPolicyError,
   assertConfigObjectAllowed,
+  configExecutionBlocked,
   parseConfigText,
-  CLIENT_MESSAGE_EXECUTION_BLOCKED,
   type PolicyViolation,
 } from '$lib/server/validation/exec-policy';
 
@@ -35,11 +34,7 @@ interface CacheEntry {
 let cache: CacheEntry | null = null;
 
 function blocked(violations: readonly PolicyViolation[]): never {
-  throw new ConfigExecutionBlockedError(
-    CLIENT_MESSAGE_EXECUTION_BLOCKED,
-    CLIENT_MESSAGE_EXECUTION_BLOCKED,
-    violations,
-  );
+  throw configExecutionBlocked(violations);
 }
 
 export async function assertConfigFileSafeForExecution(

@@ -128,10 +128,7 @@
 
           "#": "write text content and external URLs",
           "mode": "custom",
-          "format": "{content}\n{embed[url]:?/\n/}",
-
-          "#": "onlx write file if there is an external link present",
-          "filter": "embed.get('url') or re.search(r'(?i)(gigafile|xgf|1drv|mediafire|mega|google|drive)', content)"
+          "format": "{content}\n{embed[url]:?/\n/}"
         }
       ]
     },
@@ -199,10 +196,7 @@
       "enabled": true,
 
       "#": "use yt-dlp instead of youtube-dl",
-      "module": "yt_dlp",
-
-      "#": "load ytdl options from config file",
-      "config-file": "~/yt-dlp.conf"
+      "module": "yt_dlp"
     },
 
     "mastodon": {
@@ -237,17 +231,7 @@
 
       "#": "the following options are used for all gelbooru_v01 instances",
       "tag": {
-        "directory": {
-          "locals().get('bkey')": [
-            "Booru",
-            "AllGirlBooru",
-            "Tags",
-            "{bkey}",
-            "{ckey}",
-            "{search_tags}"
-          ],
-          "": ["Booru", "AllGirlBooru", "Tags", "_Unsorted", "{search_tags}"]
-        }
+        "directory": ["Booru", "AllGirlBooru", "Tags", "{bkey}", "{ckey}", "{search_tags}"]
       },
       "post": {
         "directory": ["Booru", "AllGirlBooru", "Posts"]
@@ -271,36 +255,13 @@
       "#": "the following options are only used for TBIB",
       "#": "gelbooru_v02 has four subcategories at the moment, use custom directory settings for all of these",
       "tag": {
-        "directory": {
-          "locals().get('bkey')": [
-            "Other Boorus",
-            "TBIB",
-            "Tags",
-            "{bkey}",
-            "{ckey}",
-            "{search_tags}"
-          ],
-          "": ["Other Boorus", "TBIB", "Tags", "_Unsorted", "{search_tags}"]
-        }
+        "directory": ["Other Boorus", "TBIB", "Tags", "{bkey}", "{ckey}", "{search_tags}"]
       },
       "pool": {
-        "directory": {
-          "locals().get('bkey')": ["Other Boorus", "TBIB", "Pools", "{bkey}", "{ckey}", "{pool}"],
-          "": ["Other Boorus", "TBIB", "Pools", "_Unsorted", "{pool}"]
-        }
+        "directory": ["Other Boorus", "TBIB", "Pools", "{bkey}", "{ckey}", "{pool}"]
       },
       "favorite": {
-        "directory": {
-          "locals().get('bkey')": [
-            "Other Boorus",
-            "TBIB",
-            "Favorites",
-            "{bkey}",
-            "{ckey}",
-            "{favorite_id}"
-          ],
-          "": ["Other Boorus", "TBIB", "Favorites", "_Unsorted", "{favorite_id}"]
-        }
+        "directory": ["Other Boorus", "TBIB", "Favorites", "{bkey}", "{ckey}", "{favorite_id}"]
       },
       "post": {
         "directory": ["Other Boorus", "TBIB", "Posts"]

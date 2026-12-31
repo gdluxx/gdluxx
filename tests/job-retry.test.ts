@@ -10,6 +10,10 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+vi.hoisted(() => {
+  process.env.GDLUXX_GDL_POLICY = 'restricted';
+});
+
 const { db } = await vi.hoisted(async () => {
   const { default: Database } = await import('better-sqlite3');
   const { readFileSync } = await import('node:fs');
@@ -42,7 +46,7 @@ let createdAt = 0;
 
 function payloadFor(url: string, overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
-    version: 1,
+    version: 2,
     policy: 'restricted',
     kind: 'single',
     url,

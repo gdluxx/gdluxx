@@ -14,6 +14,7 @@ import { promisify } from 'node:util';
 import { serverLogger as logger } from '$lib/server/logger';
 import { PATHS, GITHUB } from '$lib/server/constants';
 import type { ReleaseProvider } from '$lib/server/constants';
+import { galleryDlEnv } from '$lib/server/galleryDlProcess';
 import { createSettingsManager } from '$lib/server/settingsManager';
 
 export interface SourceInfo {
@@ -98,7 +99,9 @@ export async function getCurrentVersionFromBinary(): Promise<string | null> {
 
     // --version exits before config or postprocessor loading. Adding config or
     // extraction flags here would require the execution guard.
-    const { stdout } = await execAsync(`"${PATHS.BIN_FILE}" --version`);
+    const { stdout } = await execAsync(`"${PATHS.BIN_FILE}" --version`, {
+      env: galleryDlEnv(),
+    });
     const versionMatch = stdout.trim().match(/(\d+\.\d+\.\d+)/);
     return versionMatch ? versionMatch[1] : null;
   } catch (error) {

@@ -27,8 +27,8 @@ afterEach(() => {
 
 describe('resolveGalleryDlMode', () => {
   test.each([
-    [undefined, { mode: 'restricted', invalid: false }],
-    ['', { mode: 'restricted', invalid: false }],
+    [undefined, { mode: 'unrestricted', invalid: false }],
+    ['', { mode: 'unrestricted', invalid: false }],
     ['restricted', { mode: 'restricted', invalid: false }],
     ['unrestricted', { mode: 'unrestricted', invalid: false }],
   ] as const)('resolves %s exactly', async (raw, expected) => {
@@ -67,19 +67,19 @@ describe('process-constant gallery-dl mode', () => {
     vi.resetModules();
     const initialModule = await import('../src/lib/server/galleryDlMode');
 
-    expect(initialModule.GALLERY_DL_MODE).toBe('restricted');
+    expect(initialModule.GALLERY_DL_MODE).toBe('unrestricted');
     expect(initialModule.GALLERY_DL_MODE_INVALID).toBe(false);
 
-    process.env.GDLUXX_GDL_POLICY = 'unrestricted';
+    process.env.GDLUXX_GDL_POLICY = 'restricted';
     const cachedModule = await import('../src/lib/server/galleryDlMode');
 
     expect(cachedModule).toBe(initialModule);
-    expect(cachedModule.GALLERY_DL_MODE).toBe('restricted');
+    expect(cachedModule.GALLERY_DL_MODE).toBe('unrestricted');
 
     vi.resetModules();
     const restartedModule = await import('../src/lib/server/galleryDlMode');
 
-    expect(restartedModule.GALLERY_DL_MODE).toBe('unrestricted');
+    expect(restartedModule.GALLERY_DL_MODE).toBe('restricted');
     expect(restartedModule.GALLERY_DL_MODE_INVALID).toBe(false);
   });
 });

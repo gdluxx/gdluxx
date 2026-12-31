@@ -19,6 +19,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RequestHandler } from '@sveltejs/kit';
 
+vi.hoisted(() => {
+  process.env.GDLUXX_GDL_POLICY = 'restricted';
+});
+
 vi.mock('$app/environment', () => ({ dev: false, building: false, browser: false }));
 
 vi.mock('$lib/server/logger', () => ({

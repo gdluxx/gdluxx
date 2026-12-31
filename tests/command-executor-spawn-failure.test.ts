@@ -12,6 +12,10 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { JobQueueHandlers } from '$lib/server/jobs/jobQueue';
 import type { QueuedExecution } from '$lib/server/jobs/queuedExecution';
 
+vi.hoisted(() => {
+  process.env.GDLUXX_GDL_POLICY = 'restricted';
+});
+
 const loggerInfoMock = vi.fn();
 vi.mock('$lib/server/logger', () => ({
   serverLogger: {
@@ -119,7 +123,7 @@ describe('commandExecutor: queueing and start failures', () => {
       1,
       'https://example.com/x',
       {
-        version: 1,
+        version: 2,
         policy: 'restricted',
         kind: 'single',
         url: 'https://example.com/x',
@@ -133,7 +137,7 @@ describe('commandExecutor: queueing and start failures', () => {
       2,
       'directlink batch',
       {
-        version: 1,
+        version: 2,
         policy: 'restricted',
         kind: 'batch',
         url: 'directlink batch',

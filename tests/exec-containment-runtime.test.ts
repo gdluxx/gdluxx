@@ -20,6 +20,10 @@ import { join } from 'node:path';
 import type { JobQueueHandlers } from '$lib/server/jobs/jobQueue';
 import type { QueuedExecution } from '$lib/server/jobs/queuedExecution';
 
+vi.hoisted(() => {
+  process.env.GDLUXX_GDL_POLICY = 'restricted';
+});
+
 vi.mock('$lib/server/logger', () => ({
   serverLogger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));

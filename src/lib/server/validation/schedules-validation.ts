@@ -16,7 +16,7 @@ import {
   optionValueSchema,
   validOptions,
 } from '$lib/server/validation/option-validation';
-import { isProhibitedOptionId } from '$lib/server/validation/exec-policy';
+import { isOptionValueBlocked, isProhibitedOptionId } from '$lib/server/validation/exec-policy';
 import { intervalError, isCalendarDate } from '$lib/utils/scheduleTiming';
 
 export const MAX_SCHEDULE_NAME_LENGTH = 100;
@@ -104,21 +104,31 @@ const urlListSchema = z
   .min(1)
   .max(MAX_SCHEDULE_URLS);
 
+function trimmed(value: unknown): unknown {
+  return typeof value === 'string' ? value.trim() : value;
+}
+
 // excludedOptions is not checked: it only removes ids from the merge and
 // cannot add a flag
-function rejectProhibitedOptionIds(
+function rejectProhibitedOptions(
   value: { userOptions: Array<[string, unknown]> },
   ctx: z.RefinementCtx,
 ): void {
   if (GALLERY_DL_MODE === 'unrestricted') {
     return;
   }
-  value.userOptions.forEach(([optionId], index) => {
+  value.userOptions.forEach(([optionId, optionValue], index) => {
     if (isProhibitedOptionId(optionId)) {
       ctx.addIssue({
         code: 'custom',
         message: `"${optionId}" is not a permitted option.`,
         path: ['userOptions', index, 0],
+      });
+    } else if (isOptionValueBlocked(optionId, trimmed(optionValue))) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `"${optionId}" has a value that is not permitted.`,
+        path: ['userOptions', index, 1],
       });
     }
   });
@@ -153,7 +163,7 @@ const commandSourceCreateSchema = z
     excludedOptions: z.array(z.string().min(1)),
   })
   .superRefine((value, ctx) => {
-    rejectProhibitedOptionIds(value, ctx);
+    rejectProhibitedOptions(value, ctx);
     rejectInvalidKnownOptionValues(value, ctx);
   });
 
@@ -168,7 +178,7 @@ const commandSourceUpdateSchema = z
     excludedOptions: z.array(z.string().min(1)),
   })
   .superRefine((value, ctx) => {
-    rejectProhibitedOptionIds(value, ctx);
+    rejectProhibitedOptions(value, ctx);
     rejectInvalidKnownOptionValues(value, ctx);
     value.userOptions.forEach(([optionId, optionValue], index) => {
       if (isKeepSentinelValue(optionValue) && !validOptions.get(optionId)?.sensitive) {

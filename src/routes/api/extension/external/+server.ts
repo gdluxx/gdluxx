@@ -20,6 +20,7 @@ import {
   describeFallbackNormalization,
   buildDirectoryArgs,
 } from '$lib/server/validation/command-validation';
+import { ProhibitedOptionError } from '$lib/server/validation/exec-policy';
 import { siteConfigManager } from '$lib/server/siteConfigManager';
 import { validateAndBuildCliArgs } from '$lib/server/validation/option-validation';
 import {
@@ -46,6 +47,10 @@ function isDirectMediaUrl(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+function startFailureMessage(error: unknown, fallback: string): string {
+  return error instanceof ProhibitedOptionError ? error.clientMessage : fallback;
 }
 
 export const POST: RequestHandler = async ({ request }: RequestEvent): Promise<Response> => {
@@ -223,7 +228,7 @@ export const POST: RequestHandler = async ({ request }: RequestEvent): Promise<R
       results.push({
         url: 'directlink batch',
         success: false,
-        error: 'Unexpected error starting batch job',
+        error: startFailureMessage(error, 'Unexpected error starting batch job'),
       });
       overallSuccess = false;
     }
@@ -263,7 +268,7 @@ export const POST: RequestHandler = async ({ request }: RequestEvent): Promise<R
       results.push({
         url,
         success: false,
-        error: 'Unexpected error starting job',
+        error: startFailureMessage(error, 'Unexpected error starting job'),
       });
       overallSuccess = false;
     }
@@ -308,7 +313,7 @@ export const POST: RequestHandler = async ({ request }: RequestEvent): Promise<R
       results.push({
         url,
         success: false,
-        error: 'Unexpected error starting job',
+        error: startFailureMessage(error, 'Unexpected error starting job'),
       });
       overallSuccess = false;
     }

@@ -135,9 +135,9 @@
       </p>
       <p class="text-sm text-muted-foreground">
         This deployment setting comes from
-        <code class="rounded-surface bg-surface-sunken px-1 py-0.5 text-foreground"
-          >GDLUXX_GDL_POLICY</code
-        >. It is not a user setting, and changing it requires restarting the process.
+        <code class="rounded-surface bg-surface-sunken px-1 py-0.5 text-foreground">
+          GDLUXX_GDL_POLICY
+        </code>. It is not a user setting, and changing it requires restarting the process.
       </p>
       <Info
         variant="warning"

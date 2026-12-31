@@ -37,7 +37,7 @@ beforeEach(async () => {
   dataDir = await mkdtemp(join(tmpdir(), 'gdluxx-config-hardening-'));
   process.env.FILE_STORAGE_PATH = dataDir;
   delete process.env.DOWNLOAD_PATH;
-  delete process.env.GDLUXX_GDL_POLICY;
+  process.env.GDLUXX_GDL_POLICY = 'restricted';
   // config-utils.ts captures DATA_PATH from FILE_STORAGE_PATH at module
   // load time, so every test needs a fresh module graph for its own dataDir.
   vi.resetModules();

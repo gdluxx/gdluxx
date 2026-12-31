@@ -17,6 +17,7 @@ import { keywordInfoSchema } from '$lib/server/validation/keyword-validation';
 import { requireUser } from '$lib/server/auth/requireUser';
 import { assertConfigFileSafeForExecution } from '$lib/server/jobs/configGuard';
 import { ConfigExecutionBlockedError } from '$lib/server/validation/exec-policy';
+import { galleryDlConfigArgs } from '$lib/server/galleryDlProcess';
 import { LookupLimitError, LookupTimeoutError, runKeywordLookup } from '$lib/server/keywordLookup';
 
 interface KeywordInfoRequestBody {
@@ -132,7 +133,7 @@ export const POST: RequestHandler = async ({
   const command = body.command as string;
 
   const galleryDlFlag = command === 'list-keywords' ? '--list-keywords' : '--extractor-info';
-  const commandArgs = [galleryDlFlag, url, '--config', PATHS.CONFIG_FILE];
+  const commandArgs = [galleryDlFlag, url, ...galleryDlConfigArgs()];
 
   logger.info(`Executing keyword info command: ${PATHS.BIN_FILE} ${commandArgs.join(' ')}`);
 

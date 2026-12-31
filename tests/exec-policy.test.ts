@@ -13,6 +13,10 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+vi.hoisted(() => {
+  process.env.GDLUXX_GDL_POLICY = 'restricted';
+});
+
 // option-validation.ts (imported below for the T-1.7 drift guard) pulls in
 // the server logger, unavailable outside SvelteKit.
 vi.mock('$app/environment', () => ({ dev: false, building: false, browser: false }));
@@ -27,7 +31,12 @@ import {
   assertOptionIdsAllowed,
   ProhibitedOptionError,
   PROHIBITED_OPTION_IDS,
+  OPTION_RULES,
+  CONFIG_KEY_RULES,
+  isOptionValueBlocked,
+  configExecutionBlocked,
 } from '../src/lib/server/validation/exec-policy';
+import catalog from '../src/lib/assets/gallery-dl-catalog.json';
 import { validOptions } from '../src/lib/server/validation/option-validation';
 
 const ORIGINAL_FILE_STORAGE_PATH = process.env.FILE_STORAGE_PATH;
@@ -241,13 +250,15 @@ describe('exec-policy: R4 path confinement', () => {
 });
 
 describe('exec-policy: prohibited option ids', () => {
-  test('the canonical set contains exactly the five command-capable option ids', () => {
+  test('the canonical set contains exactly the command-capable option ids', () => {
     expect(Array.from(PROHIBITED_OPTION_IDS)).toEqual([
       'option',
       'postprocessor',
       'postprocessor-option',
       'exec',
       'exec-after',
+      'filter',
+      'chapter-filter',
     ]);
   });
 
@@ -399,5 +410,127 @@ describe('exec-policy: deployment mode enforcement', () => {
     for (const optionId of prohibitedIds) {
       expect(unrestricted.isProhibitedOptionId(optionId)).toBe(true);
     }
+  });
+});
+
+describe('exec-policy: nothing slips in without a rule', () => {
+  test('every command option has a rule, and every rule has an option', () => {
+    expect(Object.keys(OPTION_RULES).sort()).toEqual([...validOptions.keys()].sort());
+  });
+
+  // Plain types can still hold commands or paths, so these get checked by name
+  const RISKY_NAMES = [
+    'extractor.*.user-agent',
+    'extractor.ytdl.cmdline-args',
+    'extractor.ytdl.raw-options',
+    'downloader.ytdl.cmdline-args',
+    'downloader.ytdl.raw-options',
+    'downloader.ytdl.outtmpl',
+    'exec.command',
+    'metadata.directory',
+    'classify.mapping',
+    'ugoira.ffmpeg-args',
+    'ugoira.mkvmerge-args',
+    'jinja.environment',
+  ];
+  const RISKY_TYPE =
+    /Action|Expression|Condition|Module|Path|Format String|Logging Configuration|Postprocessor Configuration|list of commands/;
+
+  test('every risky catalog setting has a rule', () => {
+    const catalogNames = catalog.options.flatMap((option) => option.names ?? [option.n]);
+    for (const name of RISKY_NAMES) {
+      expect(catalogNames).toContain(name);
+    }
+
+    const risky = catalog.options
+      .filter((option) => option.t.some(({ x }) => RISKY_TYPE.test(x)))
+      .flatMap((option) => option.names ?? [option.n])
+      .concat(RISKY_NAMES);
+    expect(risky.length).toBeGreaterThan(60);
+
+    const missing = risky.filter((name) => {
+      const parts = name.split('.');
+      const candidates = [name, parts[0], parts[parts.length - 1]];
+      return !candidates.some((candidate) => Object.hasOwn(CONFIG_KEY_RULES, candidate));
+    });
+    expect(missing).toEqual([]);
+  });
+});
+
+describe('exec-policy: everyday settings still work', () => {
+  test.each<[string, unknown]>([
+    ['plain names', { extractor: { filename: '{id}.{extension}', directory: ['{category}'] } }],
+    ['a default with no condition', { extractor: { filename: { '': '{id}.{extension}' } } }],
+    ['a list of tags', { extractor: { 'tags-blacklist': ['~rating', 'fate/stay_night', '$_$'] } }],
+    ['a tag string', { extractor: { 'tags-blacklist': 'a,fate/stay_night' } }],
+    [
+      'a browser profile',
+      { extractor: { cookies: ['firefox', 'Private', null, 'all', '.x.com'] } },
+    ],
+    [
+      'cookies named like settings',
+      { extractor: { a: { cookies: { path: '/', filter: 'x', name: 'exec', command: 'y' } } } },
+    ],
+    ['cookie updates turned off', { extractor: { 'cookies-update': false } }],
+    ['a site filter ID', { extractor: { derpibooru: { filter: 56027 } } }],
+    ['a site filter ID as text', { extractor: { twibooru: { filter: '56027' } } }],
+    ['file kinds', { extractor: { patreon: { files: ['images', 'attachments'] } } }],
+    [
+      'yt-dlp',
+      { extractor: { ytdl: { module: 'yt_dlp' } }, downloader: { ytdl: { module: null } } },
+    ],
+    ['built in modules', { extractor: { modules: ['imgur'], 'module-sources': [null] } }],
+    ['things left empty', { subconfigs: [], 'input-files': null, output: { logfile: null } }],
+    ['harmless actions', { extractor: { actions: { warning: ['print executed', 'exit 1'] } } }],
+    ['archive parts', { extractor: { archive: [':basedir', '{category}', '{date:%Y}.db'] } }],
+    ['relative archive parts', { extractor: { archive: ['data', 'archives', '{category}.db'] } }],
+    ['a metadata folder', { postprocessor: { a: { name: 'metadata', directory: 'info/{id}' } } }],
+    [
+      'ffmpeg arguments',
+      {
+        postprocessor: { a: { name: 'ugoira', 'ffmpeg-args': ['-vf', 'scale=trunc(iw/2)*2:-2'] } },
+      },
+    ],
+    ['post-processors named like settings', { postprocessor: { filename: { name: 'metadata' } } }],
+    ['a normal user agent', { extractor: { 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64)' } }],
+  ])('%s', (_name, config) => {
+    expect(findConfigViolations(config)).toEqual([]);
+  });
+
+  test.each([
+    ['filename', '{id}.{extension}'],
+    ['filename', '/O'],
+    ['user-agent', 'browser'],
+    ['cookies', './data/cookies.txt'],
+    ['username', '@someone'],
+    ['retries', 5],
+  ])('option %s = %s', (id, value) => {
+    expect(isOptionValueBlocked(id, value)).toBe(false);
+  });
+});
+
+describe('exec-policy: blocked settings are named', () => {
+  test('the message lists the keys, not the values', async () => {
+    const policy = await loadExecPolicy('restricted');
+    const config = { extractor: { imgur: { 'file-filter': 'secret-sentinel' } }, globals: 'a' };
+    try {
+      policy.assertConfigObjectAllowed(config);
+      expect.unreachable();
+    } catch (error) {
+      const { clientMessage } = error as InstanceType<typeof policy.ProhibitedConfigError>;
+      expect(clientMessage).toContain('Blocked: extractor.imgur.file-filter, globals.');
+      expect(clientMessage).not.toContain('secret-sentinel');
+    } finally {
+      restoreEnv();
+      vi.resetModules();
+    }
+  });
+
+  test('a long list gets cut short', () => {
+    const violations = Array.from({ length: 8 }, (_, index) => ({
+      rule: 'python-expression' as const,
+      pointer: `key${index}`,
+    }));
+    expect(configExecutionBlocked(violations).clientMessage).toMatch(/key4 and 3 more\.$/);
   });
 });

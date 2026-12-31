@@ -48,7 +48,7 @@ let createdAt = 0;
 
 function payloadFor(url: string, overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
-    version: 1,
+    version: 2,
     policy: 'restricted',
     kind: 'single',
     url,
@@ -150,7 +150,7 @@ describe('queued execution payloads', () => {
     expect(parsed).toEqual({
       ok: true,
       payload: {
-        version: 1,
+        version: 2,
         policy: 'restricted',
         kind: 'single',
         url: 'https://a.test/1',
@@ -174,7 +174,7 @@ describe('queued execution payloads', () => {
   test('refuses a payload from another version', () => {
     expect(
       queuedExecution.parseQueuedExecution(
-        payloadFor('https://a.test', { version: 2 }),
+        payloadFor('https://a.test', { version: 1 }),
         'restricted',
       ),
     ).toEqual({ ok: false, reason: queuedExecution.QUEUED_EXECUTION_MESSAGES.version });
