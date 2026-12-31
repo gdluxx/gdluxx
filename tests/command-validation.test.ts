@@ -106,6 +106,19 @@ describe('externalApiSchema.fallbackUrls (via validateInput)', () => {
   });
 });
 
+describe('customDirectory names', () => {
+  const check = (customDirectory: string) => () =>
+    validateInput({ customDirectory }, externalApiSchema);
+
+  test.each(['.', '..', '...', '. .', ' ..'])('rejects %j', (name) => {
+    expect(check(name)).toThrow();
+  });
+
+  test.each(['.hidden', 'vol. 2', 'a..b', 'my folder'])('accepts %j', (name) => {
+    expect(check(name)).not.toThrow();
+  });
+});
+
 describe('buildDirectoryArgs', () => {
   test('no siteDir, no customDir -> []', () => {
     expect(buildDirectoryArgs(undefined, undefined)).toEqual([]);

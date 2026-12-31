@@ -45,7 +45,8 @@ export const externalApiSchema: ValidationSchema = {
     required: false,
     minLength: 1,
     maxLength: 255,
-    pattern: /^[a-zA-Z0-9_\-. ]+$/,
+    // names like ".." would climb out of the download folder
+    pattern: /^(?![. ]+$)[a-zA-Z0-9_\-. ]+$/,
   },
   // optional site directory (hostname of the page)
   siteDirectory: {
@@ -64,17 +65,11 @@ export const externalApiSchema: ValidationSchema = {
 };
 
 export function buildDirectoryArgs(siteDir?: string, customDir?: string): string[] {
-  const parts: string[] = [];
-  if (siteDir) {
-    parts.push(`"${siteDir.replace(/"/g, '\\"')}"`);
-  }
-  if (customDir) {
-    parts.push(`"${customDir.replace(/"/g, '\\"')}"`);
-  }
+  const parts = [siteDir, customDir].filter(Boolean);
   if (parts.length === 0) {
     return [];
   }
-  return ['-o', `directory=[${parts.join(',')}]`];
+  return ['-o', `directory=${JSON.stringify(parts)}`];
 }
 
 export function normaliseFallbackUrls(value: unknown, cap: number): string[] {
