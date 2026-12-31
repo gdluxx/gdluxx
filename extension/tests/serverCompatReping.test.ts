@@ -216,3 +216,69 @@ describe('refreshCompatOnDemand', () => {
     expect(proxyPingMock).toHaveBeenCalledTimes(1);
   });
 });
+
+test('three refreshes at once make one request', async () => {
+  await setCredentials();
+  const { refreshCompatOnDemand } = await loadServerCompatSync();
+
+  const results = await Promise.all([
+    refreshCompatOnDemand('overlay-open'),
+    refreshCompatOnDemand('overlay-open'),
+    refreshCompatOnDemand('capability-blocked', FALLBACK_FLAG),
+  ]);
+
+  expect(proxyPingMock).toHaveBeenCalledTimes(1);
+  expect(results.filter((result) => result.data?.pinged)).toHaveLength(1);
+});
+
+describe('corroborateAbsence', () => {
+  const offline = { success: false, unreachable: true, error: 'Network error' };
+  const badKey = { success: false, status: 401, error: 'Invalid API key' };
+  const missing = { success: false, status: 404, error: 'Not found' };
+
+  async function corroborate(failure: { success: boolean; status?: number; error: string }) {
+    const { corroborateAbsence } = await loadServerCompatSync();
+    return () => corroborateAbsence('cookies.sync', failure, SERVER_URL, API_KEY);
+  }
+
+  beforeEach(async () => {
+    await setCredentials();
+    await seedCompat(['cookies.sync']);
+  });
+
+  test.each([offline, badKey, missing])(
+    '$error: a ping without the flag confirms it',
+    async (f) => {
+      expect(await (await corroborate(f))()).toBe('confirmed-absent');
+    },
+  );
+
+  test.each([offline, badKey, missing])('$error: a ping with the flag does not', async (f) => {
+    proxyPingMock.mockResolvedValue({ success: true, data: { capabilities: ['cookies.sync'] } });
+    expect(await (await corroborate(f))()).toBe('transient');
+  });
+
+  test.each([offline, badKey, missing])('$error: a failed ping changes nothing', async (f) => {
+    proxyPingMock.mockResolvedValue(offline);
+    expect(await (await corroborate(f))()).toBe('transient');
+    const { getServerCompat, hasCapability } = await import('#src/shared/serverCompat');
+    expect(hasCapability(await getServerCompat(), 'cookies.sync')).toBe('yes');
+  });
+
+  test('unclear failures get one ping per cooldown and leave the overlay refresh alone', async () => {
+    proxyPingMock.mockResolvedValue(offline);
+    const run = await corroborate(offline);
+    await run();
+    await run();
+    expect(proxyPingMock).toHaveBeenCalledTimes(1);
+    expect(await readMarker()).toBeUndefined();
+  });
+
+  test.each([
+    { success: false, status: 500, error: 'Server error' },
+    { success: false, error: 'Could not read cookies' },
+  ])('$error is not worth a ping', async (f) => {
+    expect(await (await corroborate(f))()).toBe('transient');
+    expect(proxyPingMock).not.toHaveBeenCalled();
+  });
+});

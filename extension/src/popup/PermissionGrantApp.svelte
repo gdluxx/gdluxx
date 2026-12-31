@@ -41,7 +41,9 @@
         if (!origin || !label || originUrlFromPattern(origin) === null) return null;
         return {
           title: `Enable gdluxx on ${label}`,
-          description: 'Allow gdluxx to display and control its download overlay on this website.',
+          description: `Allow gdluxx to display and control its download overlay on this website.${
+            query.has('allPorts') ? ` This covers every port on ${label}.` : ''
+          }`,
           buttonLabel: 'Grant site access',
           request: { origins: [origin] },
           tabId: parseTabId(query.get('tabId')),

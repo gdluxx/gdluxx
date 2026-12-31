@@ -23,13 +23,17 @@ const SUPPORTED_PERMISSION_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:'
  * Returns null for pages that cannot hold host permissions (about:, file:,
  * data:, sandboxed frames with an opaque origin).
  */
-export function formatOriginPattern(url: string): string | null {
+export function formatOriginPattern(
+  url: string,
+  // Firefox doesn't take ports in permission patterns
+  keepPort: boolean = !import.meta.env.FIREFOX,
+): string | null {
   try {
     const parsed = new URL(url);
     if (!SUPPORTED_PERMISSION_PROTOCOLS.has(parsed.protocol) || parsed.origin === 'null') {
       return null;
     }
-    return `${parsed.origin}/*`;
+    return `${parsed.protocol}//${keepPort ? parsed.host : parsed.hostname}/*`;
   } catch {
     return null;
   }

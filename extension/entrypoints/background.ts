@@ -19,7 +19,7 @@ import {
 import { messageHandlers } from '#src/background/messageHandlers';
 import { createMessageListener } from '#src/background/messageRouter';
 import { toggleOverlayInTab } from '#src/background/overlayToggle';
-import { ensureOrigins, syncOverlayRegistrationFromPermissions } from '#src/background/permissions';
+import { requestOrigins, syncOverlayRegistration } from '#src/background/permissions';
 import {
   connectionChanged,
   refreshCompatOnLaunch,
@@ -31,22 +31,43 @@ import {
 import { isConfigured, readConnection } from '#src/shared/connection';
 import { formatOriginPattern } from '#src/shared/originPattern';
 
+async function createContextMenus(): Promise<void> {
+  await browser.contextMenus.removeAll();
+  browser.contextMenus.create({
+    id: 'open-overlay-panel',
+    title: 'Open gdluxx',
+    contexts: ['page'],
+  });
+  browser.contextMenus.create({
+    id: 'send-image-to-gdluxx',
+    title: 'gdluxx: send image',
+    contexts: ['image'],
+  });
+  browser.contextMenus.create({
+    id: 'send-link-to-gdluxx',
+    title: 'gdluxx: send URL',
+    contexts: ['link'],
+  });
+}
+
 export default defineBackground((): void => {
   browser.runtime.onInstalled.addListener(async () => {
-    await syncOverlayRegistrationFromPermissions();
+    if (!import.meta.env.FIREFOX) await createContextMenus();
+    await syncOverlayRegistration();
     await ensureAlarmIfPending();
     await ensureCompatAlarm();
     await refreshCompatOnLaunch();
   });
 
   browser.runtime.onStartup.addListener(async () => {
+    await ensureAlarmIfPending();
     await ensureCompatAlarm();
     await refreshCompatOnLaunch();
   });
 
   browser.permissions.onAdded.addListener(async (perms) => {
     if (!perms.origins?.length) return;
-    await syncOverlayRegistrationFromPermissions();
+    await syncOverlayRegistration();
   });
 
   browser.storage.onChanged.addListener((changes, area) => {
@@ -63,23 +84,8 @@ export default defineBackground((): void => {
     void handleNotificationClick(id);
   });
 
-  browser.contextMenus.create({
-    id: 'open-overlay-panel',
-    title: 'Open gdluxx',
-    contexts: ['page'],
-  });
-
-  browser.contextMenus.create({
-    id: 'send-image-to-gdluxx',
-    title: 'gdluxx: send image',
-    contexts: ['image'],
-  });
-
-  browser.contextMenus.create({
-    id: 'send-link-to-gdluxx',
-    title: 'gdluxx: send URL',
-    contexts: ['link'],
-  });
+  // Firefox drops the menus every time this page unloads, Chrome keeps them
+  if (import.meta.env.FIREFOX) void createContextMenus();
 
   browser.runtime.onMessage.addListener(createMessageListener(messageHandlers));
 
@@ -160,7 +166,7 @@ export default defineBackground((): void => {
         return;
       }
 
-      const granted = await ensureOrigins([originPattern]);
+      const granted = await requestOrigins([originPattern]);
       if (!granted) {
         browser.notifications.create({
           type: 'basic',
@@ -171,7 +177,7 @@ export default defineBackground((): void => {
         return;
       }
 
-      await syncOverlayRegistrationFromPermissions();
+      await syncOverlayRegistration();
       await toggleOverlayInTab(tab.id);
       return;
     }

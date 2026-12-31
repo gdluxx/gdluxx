@@ -17,6 +17,7 @@
   import { isValidSiteDirectory } from '#utils/validation';
   import { API_KEY_KEY, SERVER_URL_KEY } from '#src/shared/connection';
   import { ALL_URLS, formatOriginPattern } from '#src/shared/originPattern';
+  import { coversAllPorts, findSiteAccess, hasOriginAccess } from '#src/shared/siteAccess';
 
   const UNSUPPORTED_PAGE_MESSAGE = 'Overlay not supported on this page';
   const REVOKE_ALL_REMOVES_INDIVIDUAL_GRANTS = !import.meta.env.FIREFOX;
@@ -95,9 +96,15 @@
 
   async function syncOverlayRegistration(): Promise<void> {
     try {
-      await browser.runtime.sendMessage({ action: 'syncOverlayRegistration' });
+      const response = (await browser.runtime.sendMessage({
+        action: 'syncOverlayRegistration',
+      })) as { success: boolean; error?: string } | undefined;
+      if (!response?.success) {
+        showStatus(response?.error ?? 'Could not update where the overlay runs', 'error');
+      }
     } catch (error) {
       console.error('Failed to sync overlay registration', error);
+      showStatus('Could not update where the overlay runs', 'error');
     }
   }
 
@@ -115,7 +122,7 @@
       grantedOrigins.add(origin);
     }
 
-    const hasAllUrls = grantedOrigins.has(ALL_URLS);
+    const hasAllUrls = await hasOriginAccess(ALL_URLS);
 
     let individualCount = 0;
     for (const origin of grantedOrigins) {
@@ -128,10 +135,12 @@
     let message = 'Overlay not permitted on this site yet.';
 
     if (tab?.url) {
-      const originPattern = formatOriginPattern(tab.url);
-      if (originPattern && grantedOrigins.has(originPattern)) {
+      const access = await findSiteAccess(tab.url);
+      if (access.pattern) {
         hasCurrentSite = true;
-        message = 'Overlay enabled for this site.';
+        message = access.coversAllPorts
+          ? `Overlay enabled for every port on ${new URL(tab.url).hostname}.`
+          : 'Overlay enabled for this site.';
       }
     }
 
@@ -171,6 +180,15 @@
     }
   }
 
+  function siteRequestParams(url: string, pattern: string): Record<string, string> {
+    return {
+      kind: 'site',
+      origin: pattern,
+      label: new URL(url).hostname,
+      ...(coversAllPorts(url, pattern) ? { allPorts: '1' } : {}),
+    };
+  }
+
   async function handleOpenOverlay(): Promise<void> {
     const tab = await getActiveTab();
     if (!tab?.id || !tab.url) {
@@ -184,12 +202,9 @@
       return;
     }
 
-    const hasPermission = await browser.permissions.contains({ origins: [pattern] });
-    if (!hasPermission) {
+    if (!(await hasOriginAccess(pattern))) {
       await openPermissionPage({
-        kind: 'site',
-        origin: pattern,
-        label: new URL(tab.url).hostname,
+        ...siteRequestParams(tab.url, pattern),
         tabId: String(tab.id),
       });
       return;
@@ -291,18 +306,14 @@
       return;
     }
 
-    const hasAccess = await browser.permissions.contains({ origins: [pattern] });
+    const hasAccess = await hasOriginAccess(pattern);
     if (hasAccess) {
       showStatus('Overlay already enabled for this site', 'info');
       await updatePermissionStatus();
       return;
     }
 
-    const params: Record<string, string> = {
-      kind: 'site',
-      origin: pattern,
-      label: new URL(tab.url).hostname,
-    };
+    const params = siteRequestParams(tab.url, pattern);
 
     if (tab.id !== undefined) {
       params.tabId = String(tab.id);
@@ -359,16 +370,23 @@
       return;
     }
 
-    const pattern = formatOriginPattern(tab.url);
-    if (!pattern) {
-      showStatus(UNSUPPORTED_PAGE_MESSAGE, 'error');
-      return;
-    }
-
     try {
+      const { pattern } = await findSiteAccess(tab.url);
+      if (!pattern) {
+        await updatePermissionStatus();
+        return;
+      }
+
       const removed = await browser.permissions.remove({ origins: [pattern] });
       if (removed) {
-        showStatus('Overlay disabled for this site', 'success');
+        if ((await findSiteAccess(tab.url)).pattern) {
+          showStatus(
+            'Another permission still covers this site. Use "Manage all permissions" to remove it.',
+            'info',
+          );
+        } else {
+          showStatus('Overlay disabled for this site', 'success');
+        }
         await syncOverlayRegistration();
         await updatePermissionStatus();
       } else {

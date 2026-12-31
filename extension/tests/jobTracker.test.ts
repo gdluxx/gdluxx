@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { getMockBrowser, resetMockBrowser } from './support/mockBrowser';
 
 const proxyJobsGetMock = vi.fn();
-const corroborateAndMarkAbsentMock = vi.fn();
+const corroborateAbsenceMock = vi.fn();
 
 vi.mock('#src/background/apiProxy', async () => {
   const actual = await vi.importActual<typeof import('#src/background/apiProxy')>(
@@ -25,7 +25,7 @@ vi.mock('#src/background/apiProxy', async () => {
 });
 
 vi.mock('#src/background/serverCompatSync', () => ({
-  corroborateAndMarkAbsent: (...args: unknown[]) => corroborateAndMarkAbsentMock(...args),
+  corroborateAbsence: (...args: unknown[]) => corroborateAbsenceMock(...args),
 }));
 
 const PENDING_KEY = 'gdluxx_pending_jobs';
@@ -80,22 +80,23 @@ async function seedOnePendingBatch(): Promise<void> {
 beforeEach(async () => {
   await resetMockBrowser();
   proxyJobsGetMock.mockReset();
-  corroborateAndMarkAbsentMock.mockReset();
+  corroborateAbsenceMock.mockReset();
   proxyJobsGetMock.mockResolvedValue({ success: false, status: 404, error: 'Server error: 404' });
 });
 
 describe('handleJobsAlarm bail-out (endpoint-absent + corroborated)', () => {
   test('ping-confirms-absent: batches resolve untracked, alarm clears, capability gets marked', async () => {
     await seedOnePendingBatch();
-    corroborateAndMarkAbsentMock.mockResolvedValue('confirmed-absent');
+    corroborateAbsenceMock.mockResolvedValue('confirmed-absent');
     const browser = getMockBrowser();
 
     const { handleJobsAlarm } = await loadJobTracker();
     await handleJobsAlarm();
 
-    expect(corroborateAndMarkAbsentMock).toHaveBeenCalledTimes(1);
-    expect(corroborateAndMarkAbsentMock).toHaveBeenCalledWith(
+    expect(corroborateAbsenceMock).toHaveBeenCalledTimes(1);
+    expect(corroborateAbsenceMock).toHaveBeenCalledWith(
       'jobs.polling',
+      expect.objectContaining({ status: 404 }),
       'https://gdluxx.example',
       'test-api-key',
     );
@@ -122,13 +123,13 @@ describe('handleJobsAlarm bail-out (endpoint-absent + corroborated)', () => {
 
   test('ping-fails: treated as transient, batches are left pending, no bail-out notification', async () => {
     await seedOnePendingBatch();
-    corroborateAndMarkAbsentMock.mockResolvedValue('transient');
+    corroborateAbsenceMock.mockResolvedValue('transient');
     const browser = getMockBrowser();
 
     const { handleJobsAlarm } = await loadJobTracker();
     await handleJobsAlarm();
 
-    expect(corroborateAndMarkAbsentMock).toHaveBeenCalledTimes(1);
+    expect(corroborateAbsenceMock).toHaveBeenCalledTimes(1);
 
     const stored = await browser.storage.local.get([PENDING_KEY, RESULTS_KEY]);
     const pending = stored[PENDING_KEY] as PendingBatch[];
@@ -146,12 +147,12 @@ describe('handleJobsAlarm bail-out (endpoint-absent + corroborated)', () => {
 
   test('only one corroborating ping fires per tick even if corroboration is ambiguous', async () => {
     await seedOnePendingBatch();
-    corroborateAndMarkAbsentMock.mockResolvedValue('transient');
+    corroborateAbsenceMock.mockResolvedValue('transient');
 
     const { handleJobsAlarm } = await loadJobTracker();
     await handleJobsAlarm();
 
-    expect(corroborateAndMarkAbsentMock).toHaveBeenCalledTimes(1);
+    expect(corroborateAbsenceMock).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -165,7 +166,7 @@ describe('handleJobsAlarm bail-out (jobs.polling already known-absent)', () => {
     await handleJobsAlarm();
 
     expect(proxyJobsGetMock).not.toHaveBeenCalled();
-    expect(corroborateAndMarkAbsentMock).not.toHaveBeenCalled();
+    expect(corroborateAbsenceMock).not.toHaveBeenCalled();
 
     const stored = await browser.storage.local.get([PENDING_KEY, RESULTS_KEY]);
     expect(stored[PENDING_KEY]).toEqual([]);
@@ -229,5 +230,76 @@ describe('recordPendingBatch when jobs.polling is already known-absent', () => {
     const stored = await browser.storage.local.get([PENDING_KEY, RESULTS_KEY]);
     expect(stored[PENDING_KEY] ?? []).toEqual([]);
     expect(stored[RESULTS_KEY] ?? []).toEqual([]);
+  });
+});
+
+describe('jobs alarm', () => {
+  const send = (tracker: Awaited<ReturnType<typeof loadJobTracker>>, id: string) =>
+    tracker.recordPendingBatch(
+      [{ jobId: id, url: `https://example.com/${id}`, success: true }],
+      undefined,
+      undefined,
+      [`https://example.com/${id}`],
+      true,
+    );
+
+  test('sending more URLs does not restart the countdown', async () => {
+    const { alarms } = getMockBrowser();
+    alarms.create.mockImplementation(async (name: string) => {
+      alarms.get.mockResolvedValue({ name });
+    });
+    const tracker = await loadJobTracker();
+
+    await send(tracker, 'a');
+    await send(tracker, 'b');
+    await tracker.ensureAlarmIfPending();
+
+    expect(alarms.create).toHaveBeenCalledTimes(1);
+  });
+
+  test('overlapping polls share one request', async () => {
+    await seedOnePendingBatch();
+    let release: (value: unknown) => void = () => {};
+    proxyJobsGetMock.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+    const { handleJobsAlarm } = await loadJobTracker();
+
+    const polls = [handleJobsAlarm(), handleJobsAlarm()];
+    await vi.waitFor(() => expect(proxyJobsGetMock).toHaveBeenCalled());
+    polls.push(handleJobsAlarm());
+    release({ success: true, data: { jobs: [] } });
+    await Promise.all(polls);
+    expect(proxyJobsGetMock).toHaveBeenCalledTimes(1);
+
+    await seedOnePendingBatch();
+    await handleJobsAlarm();
+    expect(proxyJobsGetMock).toHaveBeenCalledTimes(2);
+  });
+
+  test('an unreachable server ends the poll early and keeps the batch', async () => {
+    await seedOnePendingBatch();
+    const jobs = Array.from({ length: 150 }, (_, i) => ({
+      jobId: `j${i}`,
+      url: `https://a.b/${i}`,
+    }));
+    const now = Date.now();
+    await getMockBrowser().storage.local.set({
+      [PENDING_KEY]: [{ batchId: 'big', createdAt: now, updatedAt: now, sealed: true, jobs }],
+    });
+    proxyJobsGetMock.mockResolvedValue({ success: false, unreachable: true, error: 'offline' });
+    corroborateAbsenceMock.mockResolvedValue('transient');
+
+    const { handleJobsAlarm } = await loadJobTracker();
+    await handleJobsAlarm();
+
+    expect(proxyJobsGetMock).toHaveBeenCalledTimes(1);
+    expect(getMockBrowser().storage.local.dump()[PENDING_KEY]).toHaveLength(1);
+  });
+
+  test('a plain server error never asks whether the feature exists', async () => {
+    await seedOnePendingBatch();
+    proxyJobsGetMock.mockResolvedValue({ success: false, status: 500, error: 'oops' });
+    const { handleJobsAlarm } = await loadJobTracker();
+    await handleJobsAlarm();
+    expect(corroborateAbsenceMock).not.toHaveBeenCalled();
   });
 });

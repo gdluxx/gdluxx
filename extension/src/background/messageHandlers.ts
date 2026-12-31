@@ -9,7 +9,6 @@
  */
 
 import {
-  isEndpointAbsent,
   proxyCommand,
   proxyCookiesDelete,
   proxyCookiesGet,
@@ -32,13 +31,10 @@ import { captureCookiesForDomain } from '#src/background/cookieCapture';
 import { recordPendingBatch } from '#src/background/jobTracker';
 import type { MessageHandler, MessagePayload, MessageSender } from '#src/background/messageRouter';
 import { toggleOverlayInTab } from '#src/background/overlayToggle';
-import {
-  checkCookieAccess,
-  syncOverlayRegistrationFromPermissions,
-} from '#src/background/permissions';
+import { checkCookieAccess, syncOverlayRegistration } from '#src/background/permissions';
 import { runStorageOperation } from '#src/background/profileStore';
 import {
-  corroborateAndMarkAbsent,
+  corroborateAbsence,
   markCapabilitiesAbsentFromEvidence,
   pingAndRecordCompat,
   refreshCompatOnDemand,
@@ -149,11 +145,11 @@ async function withCookieCapabilityGate<T>(
   }
 
   const result = await call();
-  if (result.success || !isEndpointAbsent(result)) {
+  if (result.success) {
     return result;
   }
 
-  const outcome = await corroborateAndMarkAbsent('cookies.sync', serverUrl, apiKey);
+  const outcome = await corroborateAbsence('cookies.sync', result, serverUrl, apiKey);
   if (outcome === 'confirmed-absent') {
     return { success: false, error: cookieSyncBlockedMessage(await getServerCompat()) };
   }
@@ -241,7 +237,7 @@ async function sendUrl({ serverUrl, apiKey }: Connection, message: SendUrlMessag
 
 async function openOverlay(tabId: number): Promise<void> {
   try {
-    await syncOverlayRegistrationFromPermissions();
+    await syncOverlayRegistration();
     await toggleOverlayInTab(tabId);
   } catch (error) {
     console.error('Failed to open overlay', error);
@@ -294,8 +290,10 @@ export const messageHandlers: Record<string, MessageHandler> = {
   syncOverlayRegistration: {
     extensionPageOnly: true,
     handle: async () => {
-      await syncOverlayRegistrationFromPermissions();
-      return { success: true, message: 'Overlay registration synced' };
+      const error = await syncOverlayRegistration();
+      return error
+        ? { success: false, error, message: error }
+        : { success: true, message: 'Overlay registration synced' };
     },
   },
 

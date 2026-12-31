@@ -11,13 +11,12 @@
 const OVERLAY_SCRIPT_ID = 'gdluxx-overlay-script';
 const OVERLAY_SCRIPT_PATH = 'content-scripts/overlay.js';
 
-export async function ensureOrigins(origins: string[]): Promise<boolean> {
+// Firefox forgets about the click after any await, so nothing can go before the request
+export async function requestOrigins(origins: string[]): Promise<boolean> {
   try {
-    const hasAccess = await browser.permissions.contains({ origins });
-    if (hasAccess) return true;
     return await browser.permissions.request({ origins });
   } catch (error) {
-    console.error('Failed to ensure origins', error);
+    console.error('Failed to request origins', error);
     return false;
   }
 }
@@ -55,38 +54,48 @@ export async function checkCookieAccess(originPattern: string): Promise<CookieAc
   }
 }
 
-export async function registerOverlayForOrigins(origins: string[]): Promise<void> {
-  try {
-    await browser.scripting
-      .unregisterContentScripts({ ids: [OVERLAY_SCRIPT_ID] })
-      .catch(() => undefined);
+async function registerOverlayForGrantedOrigins(): Promise<void> {
+  const { origins = [] } = await browser.permissions.getAll();
 
-    if (!origins.length) return;
+  await browser.scripting
+    .unregisterContentScripts({ ids: [OVERLAY_SCRIPT_ID] })
+    .catch(() => undefined);
 
-    await browser.scripting.registerContentScripts([
-      {
-        id: OVERLAY_SCRIPT_ID,
-        js: [OVERLAY_SCRIPT_PATH],
-        matches: origins,
-        runAt: 'document_idle',
-      },
-    ]);
-  } catch (error) {
-    console.error('Failed to register overlay content script', error);
-  }
+  if (!origins.length) return;
+
+  await browser.scripting.registerContentScripts([
+    {
+      id: OVERLAY_SCRIPT_ID,
+      js: [OVERLAY_SCRIPT_PATH],
+      matches: origins,
+      runAt: 'document_idle',
+    },
+  ]);
 }
 
-export async function syncOverlayRegistrationFromPermissions(): Promise<void> {
-  try {
-    const granted = await browser.permissions.getAll();
-    await registerOverlayForOrigins(granted.origins ?? []);
-  } catch (error) {
-    console.error('Failed to sync overlay registration', error);
-  }
+let syncQueue: Promise<string | null> = Promise.resolve(null);
+let syncWaiting = false;
+
+/** Never throws. Resolves to an error message, or null if it worked. */
+export function syncOverlayRegistration(): Promise<string | null> {
+  if (syncWaiting) return syncQueue;
+  syncWaiting = true;
+  syncQueue = syncQueue.then(async () => {
+    syncWaiting = false;
+    try {
+      await registerOverlayForGrantedOrigins();
+      return null;
+    } catch (error) {
+      console.error('Failed to sync overlay registration', error);
+      const detail = error instanceof Error ? error.message : String(error);
+      return `Could not update where the overlay runs: ${detail}`;
+    }
+  });
+  return syncQueue;
 }
 
 browser.permissions.onRemoved.addListener(async (perms) => {
   if (!perms.origins?.length) return;
 
-  await syncOverlayRegistrationFromPermissions();
+  await syncOverlayRegistration();
 });

@@ -12,12 +12,13 @@ import {
   proxyJobsGet,
   ensureHttpScheme,
   isEndpointAbsent,
+  mightBeEndpointAbsent,
   type BatchUrlResult,
   type JobStatusItem,
 } from '#src/background/apiProxy';
 import { expandJobResults } from '#src/shared/jobResults';
 import { randomUuid } from '#src/shared/uuid';
-import { corroborateAndMarkAbsent } from '#src/background/serverCompatSync';
+import { corroborateAbsence } from '#src/background/serverCompatSync';
 import { getServerCompat, isBlocked, mayAttempt } from '#src/shared/serverCompat';
 
 export const ALARM_NAME = 'gdluxx-jobs-poll';
@@ -180,18 +181,20 @@ export async function recordPendingBatch(
       pending.length > MAX_BATCHES ? pending.slice(pending.length - MAX_BATCHES) : pending;
     await writePendingBatches(trimmed);
 
-    await browser.alarms.create(ALARM_NAME, { periodInMinutes: 1 });
+    await ensureJobsAlarm();
   });
 }
 
+// Creating an alarm that already exists starts its countdown over
+async function ensureJobsAlarm(): Promise<void> {
+  if (await browser.alarms.get(ALARM_NAME)) return;
+  await browser.alarms.create(ALARM_NAME, { periodInMinutes: 1 });
+}
+
 export async function ensureAlarmIfPending(): Promise<void> {
-  if (!mayAttempt(await getServerCompat(), 'jobs.polling')) {
-    return;
-  }
-  const pending = await readPendingBatches();
-  if (pending.length > 0) {
-    await browser.alarms.create(ALARM_NAME, { periodInMinutes: 1 });
-  }
+  await enqueueMutation(async () => {
+    if ((await readPendingBatches()).length > 0) await ensureJobsAlarm();
+  });
 }
 
 function buildNotification(
@@ -279,7 +282,16 @@ async function bailOutJobsPolling(): Promise<void> {
   }
 }
 
-export async function handleJobsAlarm(): Promise<void> {
+let activePoll: Promise<void> | null = null;
+
+export function handleJobsAlarm(): Promise<void> {
+  activePoll ??= pollJobs().finally(() => {
+    activePoll = null;
+  });
+  return activePoll;
+}
+
+async function pollJobs(): Promise<void> {
   try {
     const compat = await getServerCompat();
     if (isBlocked(compat, 'jobs.polling')) {
@@ -307,15 +319,16 @@ export async function handleJobsAlarm(): Promise<void> {
         for (const ids of chunkIds(allJobIds, IDS_PER_REQUEST)) {
           const res = await proxyJobsGet(serverUrl, apiKey, ids);
           if (!res.success) {
-            if (isEndpointAbsent(res) && !corroborationAttempted) {
+            if (!corroborationAttempted && (isEndpointAbsent(res) || mightBeEndpointAbsent(res))) {
               corroborationAttempted = true;
-              const outcome = await corroborateAndMarkAbsent('jobs.polling', serverUrl, apiKey);
+              const outcome = await corroborateAbsence('jobs.polling', res, serverUrl, apiKey);
               if (outcome === 'confirmed-absent') {
                 jobsPollingConfirmedAbsent = true;
                 break;
               }
             }
             console.warn('gdluxx: job status fetch failed, retrying next tick', res.error);
+            if (res.unreachable) break;
             continue;
           }
           for (const id of ids) fetchedIds.add(id);

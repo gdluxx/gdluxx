@@ -29,6 +29,7 @@ export interface ProxyApiResult<T = unknown> {
   error?: string;
   data?: T;
   status?: number;
+  unreachable?: boolean;
   strippedFields?: OptionalProfileField[];
 }
 
@@ -147,6 +148,24 @@ const COOKIES_ENDPOINT = '/api/extension/cookies';
 const JOBS_ENDPOINT = '/api/extension/jobs';
 
 const PING_TIMEOUT_MS = 15_000;
+const REQUEST_TIMEOUT_MS = 20_000;
+// Chrome kills the background worker if a fetch goes 30 seconds without an answer
+const SEND_TIMEOUT_MS = import.meta.env.FIREFOX ? 120_000 : 28_000;
+
+const SEND_TIMEOUT_MESSAGE =
+  'gdluxx took too long to answer. It may have been accepted anyway, so check your jobs before sending again.';
+
+function fetchWithDeadline(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+): Promise<Response> {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+}
+
+function isTimeout(error: unknown): boolean {
+  return error instanceof Error && error.name === 'TimeoutError';
+}
 
 export function ensureHttpScheme(url: string): string {
   if (url.startsWith('http://') || url.startsWith('https://')) {
@@ -162,7 +181,8 @@ function normalizeBaseUrl(url: string): string {
 async function parseJsonSafe<T>(response: Response): Promise<T | null> {
   try {
     return (await response.json()) as T;
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     return null;
   }
 }
@@ -172,9 +192,13 @@ function buildUrl(baseUrl: string, endpoint: string): string {
 }
 
 function networkError<T>(error: unknown): ProxyApiResult<T> {
+  if (isTimeout(error)) {
+    return { success: false, unreachable: true, error: 'gdluxx took too long to answer.' };
+  }
   const message = error instanceof Error ? error.message : 'Unknown error';
   return {
     success: false,
+    unreachable: true,
     error: `Network error: ${message}`,
   };
 }
@@ -225,6 +249,11 @@ export function isEndpointAbsent(result: ProxyApiResult<unknown>): boolean {
   return false; // e.g. 401/403/500 - a real, non-absence failure
 }
 
+/** The endpoint could be missing, but a bad key or a dead connection looks the same. */
+export function mightBeEndpointAbsent(result: ProxyApiResult<unknown>): boolean {
+  return !result.success && (result.unreachable === true || result.status === 401);
+}
+
 export interface PingData {
   message?: string;
   maxBatchUrls?: number;
@@ -238,16 +267,19 @@ export async function proxyPing(
   apiKey: string,
 ): Promise<ProxyApiResult<PingData>> {
   try {
-    const response = await fetch(buildUrl(serverUrl, PING_ENDPOINT), {
-      method: 'POST',
-      redirect: 'follow',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
+    const response = await fetchWithDeadline(
+      buildUrl(serverUrl, PING_ENDPOINT),
+      {
+        method: 'POST',
+        redirect: 'follow',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({ extensionVersion: browser.runtime.getManifest().version }),
       },
-      body: JSON.stringify({ extensionVersion: browser.runtime.getManifest().version }),
-      signal: AbortSignal.timeout(PING_TIMEOUT_MS),
-    });
+      PING_TIMEOUT_MS,
+    );
 
     type PingResponse = {
       success?: boolean;
@@ -333,15 +365,19 @@ export async function proxyCommand(
       body.fallbackUrls = fallbackUrls;
     }
 
-    const response = await fetch(buildUrl(serverUrl, COMMAND_ENDPOINT), {
-      method: 'POST',
-      redirect: 'follow',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
+    const response = await fetchWithDeadline(
+      buildUrl(serverUrl, COMMAND_ENDPOINT),
+      {
+        method: 'POST',
+        redirect: 'follow',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(body),
       },
-      body: JSON.stringify(body),
-    });
+      SEND_TIMEOUT_MS,
+    );
 
     type ApiEnvelope = {
       success?: boolean;
@@ -366,6 +402,9 @@ export async function proxyCommand(
 
     return summariseSend(urls, payload.data);
   } catch (error) {
+    if (isTimeout(error)) {
+      return { success: false, unreachable: true, error: SEND_TIMEOUT_MESSAGE };
+    }
     return networkError(error);
   }
 }
@@ -375,7 +414,7 @@ export async function proxyProfilesGet(
   apiKey: string,
 ): Promise<ProxyApiResult<ProfileBackupData>> {
   try {
-    const response = await fetch(buildUrl(serverUrl, PROFILE_BACKUP_ENDPOINT), {
+    const response = await fetchWithDeadline(buildUrl(serverUrl, PROFILE_BACKUP_ENDPOINT), {
       method: 'GET',
       redirect: 'manual',
       headers: {
@@ -418,7 +457,7 @@ export async function proxyProfilesPut(
   syncedBy?: string,
 ): Promise<ProxyApiResult<ProfileBackupData>> {
   try {
-    const response = await fetch(buildUrl(serverUrl, PROFILE_BACKUP_ENDPOINT), {
+    const response = await fetchWithDeadline(buildUrl(serverUrl, PROFILE_BACKUP_ENDPOINT), {
       method: 'PUT',
       redirect: 'manual',
       headers: {
@@ -458,7 +497,7 @@ export async function proxyProfilesDelete(
   apiKey: string,
 ): Promise<ProxyApiResult<DeleteResponse>> {
   try {
-    const response = await fetch(buildUrl(serverUrl, PROFILE_BACKUP_ENDPOINT), {
+    const response = await fetchWithDeadline(buildUrl(serverUrl, PROFILE_BACKUP_ENDPOINT), {
       method: 'DELETE',
       redirect: 'manual',
       headers: {
@@ -499,7 +538,7 @@ export async function proxySubsGet(
   apiKey: string,
 ): Promise<ProxyApiResult<SubBackupData>> {
   try {
-    const response = await fetch(buildUrl(serverUrl, SUB_BACKUP_ENDPOINT), {
+    const response = await fetchWithDeadline(buildUrl(serverUrl, SUB_BACKUP_ENDPOINT), {
       method: 'GET',
       redirect: 'manual',
       headers: {
@@ -544,7 +583,7 @@ export async function proxySubsPut(
   syncedBy?: string,
 ): Promise<ProxyApiResult<SubBackupData>> {
   try {
-    const response = await fetch(buildUrl(serverUrl, SUB_BACKUP_ENDPOINT), {
+    const response = await fetchWithDeadline(buildUrl(serverUrl, SUB_BACKUP_ENDPOINT), {
       method: 'PUT',
       redirect: 'manual',
       headers: {
@@ -587,7 +626,7 @@ export async function proxySubsDelete(
   apiKey: string,
 ): Promise<ProxyApiResult<DeleteResponse>> {
   try {
-    const response = await fetch(buildUrl(serverUrl, SUB_BACKUP_ENDPOINT), {
+    const response = await fetchWithDeadline(buildUrl(serverUrl, SUB_BACKUP_ENDPOINT), {
       method: 'DELETE',
       redirect: 'manual',
       headers: {
@@ -630,7 +669,7 @@ export async function proxyExtractionGet(
   apiKey: string,
 ): Promise<ProxyApiResult<ExtractionBackupData>> {
   try {
-    const response = await fetch(buildUrl(serverUrl, EXTRACTION_BACKUP_ENDPOINT), {
+    const response = await fetchWithDeadline(buildUrl(serverUrl, EXTRACTION_BACKUP_ENDPOINT), {
       method: 'GET',
       redirect: 'manual',
       headers: {
@@ -672,7 +711,7 @@ export async function proxyExtractionPut(
   syncedBy?: string,
 ): Promise<ProxyApiResult<ExtractionBackupData>> {
   try {
-    const response = await fetch(buildUrl(serverUrl, EXTRACTION_BACKUP_ENDPOINT), {
+    const response = await fetchWithDeadline(buildUrl(serverUrl, EXTRACTION_BACKUP_ENDPOINT), {
       method: 'PUT',
       redirect: 'manual',
       headers: {
@@ -712,7 +751,7 @@ export async function proxyExtractionDelete(
   apiKey: string,
 ): Promise<ProxyApiResult<DeleteResponse>> {
   try {
-    const response = await fetch(buildUrl(serverUrl, EXTRACTION_BACKUP_ENDPOINT), {
+    const response = await fetchWithDeadline(buildUrl(serverUrl, EXTRACTION_BACKUP_ENDPOINT), {
       method: 'DELETE',
       redirect: 'manual',
       headers: {
@@ -755,7 +794,7 @@ export async function proxyCookiesGet(
   apiKey: string,
 ): Promise<ProxyApiResult<CookieBackupData>> {
   try {
-    const response = await fetch(buildUrl(serverUrl, COOKIES_ENDPOINT), {
+    const response = await fetchWithDeadline(buildUrl(serverUrl, COOKIES_ENDPOINT), {
       method: 'GET',
       redirect: 'manual',
       headers: {
@@ -798,7 +837,7 @@ export async function proxyCookiesPut(
   syncedBy?: string,
 ): Promise<ProxyApiResult<CookieBackupData>> {
   try {
-    const response = await fetch(buildUrl(serverUrl, COOKIES_ENDPOINT), {
+    const response = await fetchWithDeadline(buildUrl(serverUrl, COOKIES_ENDPOINT), {
       method: 'PUT',
       redirect: 'manual',
       headers: {
@@ -846,7 +885,7 @@ export async function proxyCookiesDelete(
       ? `${COOKIES_ENDPOINT}?domain=${encodeURIComponent(domain)}`
       : COOKIES_ENDPOINT;
 
-    const response = await fetch(buildUrl(serverUrl, endpoint), {
+    const response = await fetchWithDeadline(buildUrl(serverUrl, endpoint), {
       method: 'DELETE',
       redirect: 'manual',
       headers: {
@@ -891,7 +930,7 @@ export async function proxyJobsGet(
   try {
     const query = ids.map((id) => encodeURIComponent(id)).join(',');
 
-    const response = await fetch(buildUrl(serverUrl, `${JOBS_ENDPOINT}?ids=${query}`), {
+    const response = await fetchWithDeadline(buildUrl(serverUrl, `${JOBS_ENDPOINT}?ids=${query}`), {
       method: 'GET',
       redirect: 'manual',
       headers: {

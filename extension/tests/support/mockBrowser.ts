@@ -104,6 +104,9 @@ export interface MockBrowser {
     getURL: (path: string) => string;
     openOptionsPage: ReturnType<typeof vi.fn>;
     sendMessage: ReturnType<typeof vi.fn>;
+    onInstalled: { addListener: ReturnType<typeof vi.fn> };
+    onStartup: { addListener: ReturnType<typeof vi.fn> };
+    onMessage: { addListener: ReturnType<typeof vi.fn> };
   };
   storage: {
     local: MockStorageArea;
@@ -111,7 +114,19 @@ export interface MockBrowser {
   };
   permissions: {
     contains: ReturnType<typeof vi.fn>;
+    request: ReturnType<typeof vi.fn>;
+    getAll: ReturnType<typeof vi.fn>;
+    onAdded: { addListener: ReturnType<typeof vi.fn> };
     onRemoved: { addListener: ReturnType<typeof vi.fn> };
+  };
+  scripting: {
+    registerContentScripts: ReturnType<typeof vi.fn>;
+    unregisterContentScripts: ReturnType<typeof vi.fn>;
+  };
+  contextMenus: {
+    create: ReturnType<typeof vi.fn>;
+    removeAll: ReturnType<typeof vi.fn>;
+    onClicked: { addListener: ReturnType<typeof vi.fn> };
   };
   cookies: {
     getAll: ReturnType<typeof vi.fn>;
@@ -159,6 +174,9 @@ function createMockBrowser(): MockBrowser {
       getURL: (path) => `${EXTENSION_ORIGIN}${path}`,
       openOptionsPage: vi.fn(),
       sendMessage: vi.fn(),
+      onInstalled: { addListener: vi.fn() },
+      onStartup: { addListener: vi.fn() },
+      onMessage: { addListener: vi.fn() },
     },
     storage: {
       local,
@@ -166,7 +184,19 @@ function createMockBrowser(): MockBrowser {
     },
     permissions: {
       contains: vi.fn(),
+      request: vi.fn(),
+      getAll: vi.fn(async () => ({ origins: [] })),
+      onAdded: { addListener: vi.fn() },
       onRemoved: { addListener: vi.fn() },
+    },
+    scripting: {
+      registerContentScripts: vi.fn(async () => undefined),
+      unregisterContentScripts: vi.fn(async () => undefined),
+    },
+    contextMenus: {
+      create: vi.fn(),
+      removeAll: vi.fn(async () => undefined),
+      onClicked: { addListener: vi.fn() },
     },
     cookies: {
       getAll: vi.fn(),
@@ -218,6 +248,12 @@ export async function resetMockBrowser(): Promise<void> {
   browser.runtime.sendMessage.mockReset();
   browser.runtime.openOptionsPage.mockReset();
   browser.permissions.contains.mockReset();
+  browser.permissions.request.mockReset();
+  browser.permissions.getAll.mockReset().mockResolvedValue({ origins: [] });
+  browser.scripting.registerContentScripts.mockReset().mockResolvedValue(undefined);
+  browser.scripting.unregisterContentScripts.mockReset().mockResolvedValue(undefined);
+  browser.contextMenus.create.mockReset();
+  browser.contextMenus.removeAll.mockReset().mockResolvedValue(undefined);
   browser.cookies.getAll.mockReset();
   browser.alarms.create.mockReset();
   browser.alarms.clear.mockReset();

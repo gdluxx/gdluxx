@@ -8,7 +8,13 @@
  * as published by the Free Software Foundation.
  */
 
-import { proxyPing, type PingData, type ProxyApiResult } from '#src/background/apiProxy';
+import {
+  isEndpointAbsent,
+  mightBeEndpointAbsent,
+  proxyPing,
+  type PingData,
+  type ProxyApiResult,
+} from '#src/background/apiProxy';
 import {
   computeFingerprint,
   getServerCompat,
@@ -27,11 +33,13 @@ export const COMPAT_ALARM_NAME = 'gdluxx-compat-refresh';
 const COMPAT_ALARM_PERIOD_MINUTES = 6 * 60; // 6h
 
 const DEMAND_REPING_KEY = 'gdluxx_compat_reping';
-const DEMAND_REPING_COOLDOWN_MS = 15 * 60 * 1000; // 15m per fingerprint
+// Has its own cooldown so job polling while offline can't use up the overlay's refresh
+const UNCLEAR_REPING_KEY = 'gdluxx_compat_unclear_reping';
+const PING_COOLDOWN_MS = 15 * 60 * 1000; // 15m per fingerprint
 
 export type CompatRefreshReason = 'capability-blocked' | 'overlay-open';
 
-interface DemandRepingMarker {
+interface PingMarker {
   fingerprint: string;
   attemptedAt: number;
 }
@@ -41,7 +49,7 @@ export interface CompatRefreshResult {
   throttled: boolean;
 }
 
-let inFlightDemandPing: Promise<void> | null = null;
+const inFlightPings = new Map<string, Promise<ProxyApiResult<PingData> | null>>();
 
 export async function pingAndRecordCompat(
   serverUrl: string,
@@ -86,18 +94,67 @@ export async function ensureFreshCompat(): Promise<void> {
   await pingIfConfigured();
 }
 
-async function readDemandMarker(): Promise<DemandRepingMarker | null> {
+async function readPingMarker(markerKey: string): Promise<PingMarker | null> {
   try {
-    const stored = await browser.storage.local.get(DEMAND_REPING_KEY);
-    const value = stored[DEMAND_REPING_KEY];
+    const stored = await browser.storage.local.get(markerKey);
+    const value = stored[markerKey];
     if (typeof value !== 'object' || value === null) return null;
-    const record = value as Partial<DemandRepingMarker>;
+    const record = value as Partial<PingMarker>;
     return typeof record.fingerprint === 'string' && typeof record.attemptedAt === 'number'
       ? { fingerprint: record.fingerprint, attemptedAt: record.attemptedAt }
       : null;
   } catch {
     return null;
   }
+}
+
+async function pingUnlessCoolingDown(
+  markerKey: string,
+  reason: string,
+  serverUrl: string,
+  apiKey: string,
+): Promise<ProxyApiResult<PingData> | null> {
+  const fingerprint = computeFingerprint(serverUrl, apiKey);
+  const now = Date.now();
+  const marker = await readPingMarker(markerKey);
+  if (marker?.fingerprint === fingerprint && now - marker.attemptedAt < PING_COOLDOWN_MS) {
+    return null;
+  }
+
+  try {
+    await browser.storage.local.set({
+      [markerKey]: { fingerprint, attemptedAt: now } satisfies PingMarker,
+    });
+  } catch (error) {
+    console.error('gdluxx: failed to persist the compat re-ping marker', error);
+  }
+
+  console.warn(`gdluxx: re-pinging server compatibility (reason: ${reason})`);
+
+  try {
+    return await pingAndRecordCompat(serverUrl, apiKey);
+  } catch (error) {
+    console.error('gdluxx: compat re-ping failed', error);
+    return { success: false, error: 'Compatibility check failed' };
+  }
+}
+
+/** Resolves to null when the cooldown skipped the ping. */
+function sharePing(
+  markerKey: string,
+  reason: string,
+  serverUrl: string,
+  apiKey: string,
+): { joined: boolean; result: Promise<ProxyApiResult<PingData> | null> } {
+  const key = `${markerKey}:${computeFingerprint(serverUrl, apiKey)}`;
+  const running = inFlightPings.get(key);
+  if (running) return { joined: true, result: running };
+
+  const result = pingUnlessCoolingDown(markerKey, reason, serverUrl, apiKey).finally(() => {
+    inFlightPings.delete(key);
+  });
+  inFlightPings.set(key, result);
+  return { joined: false, result };
 }
 
 export async function refreshCompatOnDemand(
@@ -113,52 +170,14 @@ export async function refreshCompatOnDemand(
     return { success: true, data: { pinged: false, throttled: false } };
   }
 
-  const fingerprint = computeFingerprint(serverUrl, apiKey);
-  const now = Date.now();
-  const marker = await readDemandMarker();
-  if (
-    marker &&
-    marker.fingerprint === fingerprint &&
-    now - marker.attemptedAt < DEMAND_REPING_COOLDOWN_MS
-  ) {
-    return { success: true, data: { pinged: false, throttled: true } };
-  }
-
-  if (inFlightDemandPing) {
-    await inFlightDemandPing;
-    return { success: true, data: { pinged: false, throttled: true } };
-  }
-
-  try {
-    await browser.storage.local.set({
-      [DEMAND_REPING_KEY]: { fingerprint, attemptedAt: now } satisfies DemandRepingMarker,
-    });
-  } catch (error) {
-    console.error('gdluxx: failed to persist the compat re-ping marker', error);
-  }
-
-  console.warn(
-    `gdluxx: re-pinging server compatibility on demand (reason: ${reason}${
-      flag ? `, flag: ${flag}` : ''
-    })`,
+  const { joined, result } = sharePing(
+    DEMAND_REPING_KEY,
+    flag ? `${reason}, flag: ${flag}` : reason,
+    serverUrl,
+    apiKey,
   );
-
-  const ping = (async () => {
-    try {
-      await pingAndRecordCompat(serverUrl, apiKey);
-    } catch (error) {
-      console.error('gdluxx: on-demand compat re-ping failed', error);
-    }
-  })();
-  inFlightDemandPing = ping;
-
-  try {
-    await ping;
-  } finally {
-    if (inFlightDemandPing === ping) inFlightDemandPing = null;
-  }
-
-  return { success: true, data: { pinged: true, throttled: false } };
+  const pinged = (await result) !== null && !joined;
+  return { success: true, data: { pinged, throttled: !pinged } };
 }
 
 export async function invalidateAndRepingCompat(serverUrl: string, apiKey: string): Promise<void> {
@@ -201,22 +220,28 @@ export function repingAfterConnectionChange(): Promise<void> {
 
 export type CorroborationOutcome = 'confirmed-absent' | 'transient';
 
-export async function corroborateAndMarkAbsent(
+export async function corroborateAbsence(
   flag: string,
+  failure: ProxyApiResult<unknown>,
   serverUrl: string,
   apiKey: string,
 ): Promise<CorroborationOutcome> {
-  const result = await pingAndRecordCompat(serverUrl, apiKey);
-  if (!result.success) {
+  let ping: ProxyApiResult<PingData> | null = null;
+  if (isEndpointAbsent(failure)) {
+    ping = await pingAndRecordCompat(serverUrl, apiKey);
+  } else if (mightBeEndpointAbsent(failure)) {
+    ping = await sharePing(UNCLEAR_REPING_KEY, `unclear failure, flag: ${flag}`, serverUrl, apiKey)
+      .result;
+  }
+  if (!ping?.success) {
     return 'transient';
   }
 
   const compat = await getServerCompat();
-  if (!isBlocked(compat, flag)) {
+  if (compat?.fingerprint !== computeFingerprint(serverUrl, apiKey) || !isBlocked(compat, flag)) {
     return 'transient';
   }
 
-  await markCapabilityAbsent(flag);
   return 'confirmed-absent';
 }
 
