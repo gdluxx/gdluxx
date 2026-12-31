@@ -30,16 +30,22 @@ export function discoverImages(config: ExtractionConfig): string[] {
   return discoverTargetedImages(config);
 }
 
+// Built in a separate document so the browser doesn't download every image a second time
+function parseDetached(html: string): Element {
+  const root = document.implementation.createHTMLDocument('').createElement('div');
+  root.innerHTML = html;
+  return root;
+}
+
 function discoverTargetedImages(config: TargetedExtractionConfig): string[] {
   if (!isTargetedConfigValid(config)) return [];
 
   const urls = new Set<string>();
-  let containerHtml: string;
+  let containerHtml = '';
   let containerEl: Element | null = null;
 
   const { container } = config;
   if (container.via === 'body') {
-    containerHtml = document.body.innerHTML;
     containerEl = document.body;
   } else if (container.via === 'selector') {
     try {
@@ -47,22 +53,15 @@ function discoverTargetedImages(config: TargetedExtractionConfig): string[] {
     } catch {
       return [];
     }
-    containerHtml = containerEl ? containerEl.innerHTML : '';
   } else {
     containerHtml = extr(document.body.innerHTML, container.begin, container.end);
   }
 
-  if (!containerHtml) return [];
+  if (!containerEl && !containerHtml) return [];
 
   const { images } = config;
   if (images.via === 'selector') {
-    let root: Element;
-    if (containerEl) {
-      root = containerEl;
-    } else {
-      root = document.createElement('div');
-      root.innerHTML = containerHtml;
-    }
+    const root = containerEl ?? parseDetached(containerHtml);
     try {
       for (const el of root.querySelectorAll(images.selector)) {
         const raw = el.getAttribute(images.attr);
@@ -75,7 +74,8 @@ function discoverTargetedImages(config: TargetedExtractionConfig): string[] {
       return [];
     }
   } else {
-    for (const raw of extrIter(containerHtml, images.begin, images.end)) {
+    const html = containerEl?.innerHTML ?? containerHtml;
+    for (const raw of extrIter(html, images.begin, images.end)) {
       const resolved = resolveUrl(raw);
       if (resolved) urls.add(resolved);
     }

@@ -21,6 +21,8 @@
 
 <script lang="ts">
   import Icon from './Icon.svelte';
+  import { pushEscapeLayer } from '#utils/escapeLayers';
+  import { getFocusedElement } from '#utils/focus';
 
   type BaseButtonVariant =
     | 'primary'
@@ -84,50 +86,47 @@
     width.includes('px') || width.includes('rem') || width.includes('%'),
   );
 
+  function closeAndRefocus() {
+    if (!detailsRef) return;
+    detailsRef.open = false;
+    isOpen = false;
+    detailsRef.querySelector('summary')?.focus();
+  }
+
   function handleSelect(value: typeof selected) {
     if (disabled) return;
     onSelect(value);
-    if (detailsRef) {
-      detailsRef.open = false;
-      isOpen = false;
-    }
+    closeAndRefocus();
   }
 
   function handleKeydown(event: KeyboardEvent) {
-    if (disabled) return;
+    if (disabled || !detailsRef) return;
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
 
-    switch (event.key) {
-      case 'Escape':
-        event.preventDefault();
-        if (detailsRef) {
-          detailsRef.open = false;
-          isOpen = false;
-        }
-        break;
-      case 'ArrowDown':
-        event.preventDefault();
-        if (detailsRef && detailsRef.open) {
-          const items = detailsRef.querySelectorAll('button[role="option"]');
-          const activeIndex = Array.from(items || []).findIndex(
-            (el) => el === document.activeElement,
-          );
-          const nextIndex = activeIndex < (items?.length || 0) - 1 ? activeIndex + 1 : 0;
-          (items?.[nextIndex] as HTMLElement)?.focus();
-        }
-        break;
-      case 'ArrowUp':
-        event.preventDefault();
-        if (detailsRef && detailsRef.open) {
-          const items = detailsRef.querySelectorAll('button[role="option"]');
-          const activeIndex = Array.from(items || []).findIndex(
-            (el) => el === document.activeElement,
-          );
-          const prevIndex = activeIndex > 0 ? activeIndex - 1 : (items?.length || 0) - 1;
-          (items?.[prevIndex] as HTMLElement)?.focus();
-        }
-        break;
+    event.preventDefault();
+    const items = Array.from(
+      detailsRef.querySelectorAll<HTMLButtonElement>('button[role="option"]:not(:disabled)'),
+    );
+
+    if (!detailsRef.open) {
+      detailsRef.open = true;
+      const current = items.find((item) => item.getAttribute('aria-selected') === 'true');
+      (current ?? items[0])?.focus();
+      return;
     }
+
+    const activeIndex = items.findIndex((item) => item === getFocusedElement(item));
+    const nextIndex =
+      event.key === 'ArrowDown'
+        ? (activeIndex + 1) % items.length
+        : (activeIndex > 0 ? activeIndex : items.length) - 1;
+    items[nextIndex]?.focus();
   }
+
+  $effect(() => {
+    if (!isOpen) return;
+    return pushEscapeLayer(closeAndRefocus);
+  });
 
   $effect(() => {
     if (!isOpen || !detailsRef) return;
@@ -153,18 +152,19 @@
   });
 </script>
 
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <details
   bind:this={detailsRef}
   class="dropdown {isCustomWidth ? '' : width}"
   class:opacity-50={disabled}
   style={isCustomWidth ? `width: ${width}` : ''}
   ontoggle={() => (isOpen = !!detailsRef?.open)}
+  onkeydown={handleKeydown}
 >
   <summary
     class="btn btn-{size} {resolvedVariant() ? `btn-${resolvedVariant()}` : ''} {isOutline
       ? 'btn-outline'
       : ''} w-full justify-between gap-2 {className}"
-    onkeydown={handleKeydown}
   >
     <span class="truncate">{selectedOption?.label ?? placeholder}</span>
     <Icon
@@ -189,12 +189,6 @@
           class:active={option.value === selected}
           disabled={option.disabled}
           onclick={() => handleSelect(option.value)}
-          onkeydown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              handleSelect(option.value);
-            }
-          }}
         >
           {option.label}
         </button>

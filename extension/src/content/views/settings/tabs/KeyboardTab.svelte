@@ -59,25 +59,52 @@
     }
   });
 
-  function handleHotkeyKeydown(event: KeyboardEvent): void {
+  interface CaptureActions {
+    save: (hotkey: string) => void;
+    reject: (message: string) => void;
+    cancel: () => void;
+  }
+
+  function captureInto(
+    event: KeyboardEvent,
+    slot: Parameters<typeof findHotkeyConflict>[2],
+    { save, reject, cancel }: CaptureActions,
+  ): void {
+    event.stopPropagation();
+    const hasModifier = event.ctrlKey || event.altKey || event.metaKey;
+    if (event.key === 'Tab' && !hasModifier) return;
+
     event.preventDefault();
+    if (event.key === 'Escape' && !hasModifier && !event.shiftKey) {
+      cancel();
+      return;
+    }
+
     const captured = captureHotkey(event);
-
     if (!captured) {
-      validationError =
-        'Hotkey must include at least one modifier (Ctrl/Alt/Shift/Meta) and one key';
+      reject('Hotkey must include at least one modifier (Ctrl/Alt/Shift/Meta) and one key');
       return;
     }
 
-    const conflict = findHotkeyConflict(captured, settings, 'hotkey');
+    const conflict = findHotkeyConflict(captured, settings, slot);
     if (conflict) {
-      validationError = `Already used by: ${conflict}`;
+      reject(`Already used by: ${conflict}`);
       return;
     }
 
-    onHotkeyChange(captured);
-    validationError = null;
-    isEditing = false;
+    save(captured);
+  }
+
+  function handleHotkeyKeydown(event: KeyboardEvent): void {
+    captureInto(event, 'hotkey', {
+      save: (hotkey) => {
+        onHotkeyChange(hotkey);
+        validationError = null;
+        isEditing = false;
+      },
+      reject: (message) => (validationError = message),
+      cancel: handleBlur,
+    });
   }
 
   function handleKbdClick(): void {
@@ -91,24 +118,15 @@
   }
 
   function handleSendTabHotkeyKeydown(event: KeyboardEvent): void {
-    event.preventDefault();
-    const captured = captureHotkey(event);
-
-    if (!captured) {
-      sendTabValidationError =
-        'Hotkey must include at least one modifier (Ctrl/Alt/Shift/Meta) and one key';
-      return;
-    }
-
-    const conflict = findHotkeyConflict(captured, settings, 'sendTabHotkey');
-    if (conflict) {
-      sendTabValidationError = `Already used by: ${conflict}`;
-      return;
-    }
-
-    onSendTabHotkeyChange(captured);
-    sendTabValidationError = null;
-    isSendTabEditing = false;
+    captureInto(event, 'sendTabHotkey', {
+      save: (hotkey) => {
+        onSendTabHotkeyChange(hotkey);
+        sendTabValidationError = null;
+        isSendTabEditing = false;
+      },
+      reject: (message) => (sendTabValidationError = message),
+      cancel: handleSendTabBlur,
+    });
   }
 
   function handleSendTabKbdClick(): void {
@@ -122,24 +140,15 @@
   }
 
   function handleGalleryHotkeyKeydown(event: KeyboardEvent): void {
-    event.preventDefault();
-    const captured = captureHotkey(event);
-
-    if (!captured) {
-      galleryValidationError =
-        'Hotkey must include at least one modifier (Ctrl/Alt/Shift/Meta) and one key';
-      return;
-    }
-
-    const conflict = findHotkeyConflict(captured, settings, 'galleryHotkey');
-    if (conflict) {
-      galleryValidationError = `Already used by: ${conflict}`;
-      return;
-    }
-
-    onGalleryHotkeyChange(captured);
-    galleryValidationError = null;
-    isGalleryEditing = false;
+    captureInto(event, 'galleryHotkey', {
+      save: (hotkey) => {
+        onGalleryHotkeyChange(hotkey);
+        galleryValidationError = null;
+        isGalleryEditing = false;
+      },
+      reject: (message) => (galleryValidationError = message),
+      cancel: handleGalleryBlur,
+    });
   }
 
   function handleGalleryKbdClick(): void {

@@ -12,9 +12,11 @@ import { mount, unmount } from 'svelte';
 import OverlayApp from '#app/OverlayApp.svelte';
 import GalleryApp from '#views/gallerized/GalleryApp.svelte';
 import { ensureShadowHost, injectCssIntoShadow, removeShadowHost } from '#src/content/overlayHost';
+import { createTeardown } from '#src/content/teardown';
 import { matchesHotkey, resolveActiveElement, shouldIgnoreForTyping } from '#utils/hotkeys';
 import { getSettings, warmSettings, attachSettingsListener } from '#src/shared/settings';
 import { fetchConnectionStatus, requestCompatRefresh } from '#utils/messaging';
+import { reset as resetAccumulator } from '#utils/scrollAccumulator';
 import { buildCurrentTabSendPayload } from '#utils/sendCurrentTab';
 import { MAX_FALLBACK_URLS } from '#src/shared/extractionFallback';
 import tailwindCss from '#src/app.css?inline';
@@ -24,7 +26,11 @@ import browser from 'webextension-polyfill';
 const GALLERY_HOST_ID = 'gz-gallery-host';
 const GALLERY_CONTAINER_ID = 'gz-gallery-container';
 
-function createGalleryShadowHost(): { root: ShadowRoot; container: HTMLDivElement } {
+function createGalleryShadowHost(): {
+  host: HTMLDivElement;
+  root: ShadowRoot;
+  container: HTMLDivElement;
+} {
   const host = document.createElement('div');
   host.id = GALLERY_HOST_ID;
   host.style.cssText =
@@ -37,7 +43,7 @@ function createGalleryShadowHost(): { root: ShadowRoot; container: HTMLDivElemen
   root.append(container);
   document.body.append(host);
 
-  return { root, container };
+  return { host, root, container };
 }
 
 function injectStyles(root: ShadowRoot): void {
@@ -49,18 +55,27 @@ export default defineContentScript({
   runAt: 'document_idle',
   registration: 'runtime',
   main: async (ctx) => {
+    const teardown = createTeardown();
+    ctx.onInvalidated(() => teardown.run());
+
     let overlayInstance: ReturnType<typeof mount> | null = null;
     let overlayRoot: ShadowRoot | null = null;
     let galleryInstance: ReturnType<typeof mount> | null = null;
     let galleryRoot: ShadowRoot | null = null;
     let galleryToggle: (() => void) | null = null;
     let galleryReinit: ((url: string) => void) | null = null;
-    let hotkeyListenerAttached = false;
 
     const mountGallery = (): void => {
       if (galleryInstance) return;
-      const { root, container } = createGalleryShadowHost();
+      const { host, root, container } = createGalleryShadowHost();
       galleryRoot = root;
+      teardown.add(() => {
+        galleryRoot = null;
+        galleryToggle = null;
+        galleryReinit = null;
+        host.remove();
+        resetAccumulator();
+      });
       injectCssIntoShadow(root, galleryCss, 'gz-gallery-styles');
       galleryInstance = mount(GalleryApp, {
         target: container,
@@ -74,15 +89,21 @@ export default defineContentScript({
           },
         },
       });
+      teardown.add(() => {
+        if (galleryInstance) void unmount(galleryInstance);
+        galleryInstance = null;
+      });
     };
 
     const closeOverlay = (): void => {
       if (!overlayInstance) return;
-      unmount(overlayInstance);
+      const instance = overlayInstance;
       overlayInstance = null;
       overlayRoot = null;
       removeShadowHost();
+      void unmount(instance);
     };
+    teardown.add(closeOverlay);
 
     const openOverlay = async (): Promise<void> => {
       if (overlayInstance) return;
@@ -176,7 +197,7 @@ export default defineContentScript({
 
     // overlay hotkey takes priority
     const handleHotkey = (event: KeyboardEvent): void => {
-      if (!event.isTrusted) return;
+      if (!event.isTrusted || ctx.isInvalid) return;
       const settings = getSettings();
       if (!settings) return; // Settings not loaded yet
 
@@ -211,24 +232,21 @@ export default defineContentScript({
       }
     };
 
-    const attachHotkeyListener = async (): Promise<void> => {
-      if (hotkeyListenerAttached) return;
-      document.addEventListener('keydown', (event) => {
-        handleHotkey(event);
-      });
-      hotkeyListenerAttached = true;
-    };
-
-    browser.runtime.onMessage.addListener((message: unknown) => {
+    const handleMessage = (message: unknown): void => {
       if (typeof message !== 'object' || !message) return;
       if ('action' in message && message.action === 'toggleOverlay') {
         toggleOverlay();
       }
-    });
+    };
+    browser.runtime.onMessage.addListener(handleMessage);
+    teardown.add(() => browser.runtime.onMessage.removeListener(handleMessage));
 
     await warmSettings();
-    attachSettingsListener();
-    await attachHotkeyListener();
+    if (ctx.isInvalid) return;
+
+    teardown.add(attachSettingsListener());
+    document.addEventListener('keydown', handleHotkey);
+    teardown.add(() => document.removeEventListener('keydown', handleHotkey));
 
     mountGallery();
 

@@ -167,13 +167,31 @@ function cloneRules(rules: SubRule[] | undefined): SubRule[] {
   return rules.map((rule, index) => cloneRule(rule, index));
 }
 
+export function areThumbSizesUsable(sizes: readonly unknown[]): boolean {
+  return (
+    sizes.length === 3 &&
+    new Set(sizes).size === 3 &&
+    sizes.every((size) => Number.isInteger(size) && Number(size) > 0)
+  );
+}
+
+function normaliseThumbSizes(value: unknown): GalleryDisplayConfig['thumbSizes'] {
+  const sizes: unknown[] = Array.isArray(value) ? value.slice(0, 3) : [];
+  if (areThumbSizesUsable(sizes)) return sizes as GalleryDisplayConfig['thumbSizes'];
+
+  const usable = sizes.filter((size): size is number => Number.isInteger(size) && Number(size) > 0);
+  const [small, medium, large] = [
+    ...new Set([...usable, ...DEFAULT_GALLERY_CONFIG.thumbSizes]),
+  ].slice(0, 3);
+  return [small, medium, large].sort((a, b) => a - b) as GalleryDisplayConfig['thumbSizes'];
+}
+
 export function cloneGalleryConfig(
   config: GalleryDisplayConfig | undefined,
 ): GalleryDisplayConfig | undefined {
   if (!config) return undefined;
-  const [small, medium, large] = config.thumbSizes ?? DEFAULT_GALLERY_CONFIG.thumbSizes;
   return {
-    thumbSizes: [small, medium, large],
+    thumbSizes: normaliseThumbSizes(config.thumbSizes),
     gap: config.gap,
     border: config.border,
     buttonCorner: config.buttonCorner,

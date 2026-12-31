@@ -10,7 +10,7 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
-  import browser from 'webextension-polyfill';
+  import { listenToLocalStorage } from '#src/shared/storageEvents';
   import { Button, Info } from '#components/ui';
   import { openConnectionSettings } from '#utils/messaging';
   import { toastStore } from '#stores/toast';
@@ -45,21 +45,11 @@
   onMount(() => {
     void refreshServerCompat();
 
-    const handleStorageChange: Parameters<typeof browser.storage.onChanged.addListener>[0] = (
-      changes,
-      area,
-    ) => {
-      if (area !== 'local') return;
+    return listenToLocalStorage((changes) => {
       if (SERVER_COMPAT_STORAGE_KEY in changes) {
         void refreshServerCompat();
       }
-    };
-
-    browser.storage.onChanged.addListener(handleStorageChange);
-
-    return () => {
-      browser.storage.onChanged.removeListener(handleStorageChange);
-    };
+    });
   });
 </script>
 

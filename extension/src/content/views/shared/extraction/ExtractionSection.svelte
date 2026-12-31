@@ -57,7 +57,8 @@
 
     onapplyextraction?: () => void;
     onapplysubstitutions?: () => void;
-    onreset?: () => void;
+    onresetextraction?: () => void;
+    onresetsubstitutions?: () => void;
 
     onsaveprofile?: () => void;
     ondeleteprofile?: () => void;
@@ -102,7 +103,8 @@
 
     onapplyextraction,
     onapplysubstitutions,
-    onreset,
+    onresetextraction,
+    onresetsubstitutions,
 
     onsaveprofile,
     ondeleteprofile,
@@ -151,7 +153,7 @@
       {oncontainersourcechange}
       {onimagesourcechange}
       onapply={onapplyextraction}
-      {onreset}
+      onreset={onresetextraction}
       {onshowselectorhelp}
     />
 
@@ -179,7 +181,7 @@
         {selectedCount}
         {modifiedCount}
         onapply={onapplysubstitutions}
-        {onreset}
+        onreset={onresetsubstitutions}
         {onshowregexhelp}
       />
     </div>

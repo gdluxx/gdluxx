@@ -15,15 +15,9 @@
 
   const currentUrl = $derived(store.urls?.[store.lbIndex] ?? '');
   const counter = $derived(store.urls ? `${store.lbIndex + 1} / ${store.urls.length}` : '');
-
-  function handleKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
-      event.stopPropagation();
-      store.closeLightbox();
-    }
-  }
 </script>
 
+<!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
   id="gz-lightbox"
   role="dialog"
@@ -31,7 +25,6 @@
   aria-label="Image lightbox"
   tabindex="-1"
   onclick={store.closeLightbox}
-  onkeydown={handleKeydown}
 >
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

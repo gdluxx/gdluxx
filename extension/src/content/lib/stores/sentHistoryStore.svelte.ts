@@ -9,7 +9,6 @@
  */
 
 import { SvelteMap } from 'svelte/reactivity';
-import browser from 'webextension-polyfill';
 import {
   loadSentUrlsForHost,
   reconcileWithJobResults,
@@ -20,13 +19,14 @@ import {
 } from '#utils/storageSentHistory';
 import { loadSettings } from '#utils/persistence';
 import { SHOW_SENT_MARKS_KEY } from '#utils/settings';
+import { listenToLocalStorage } from '#src/shared/storageEvents';
 
 export function createSentHistoryStore() {
   const statuses = new SvelteMap<string, SentStatus>();
   let enabled = $state(true);
   let currentHost = '';
   let disposed = false;
-  let listener: Parameters<typeof browser.storage.onChanged.addListener>[0] | null = null;
+  let detachListener: (() => void) | null = null;
 
   async function loadIntoMap(host: string): Promise<void> {
     const record = await loadSentUrlsForHost(host);
@@ -43,9 +43,8 @@ export function createSentHistoryStore() {
   }
 
   function attachListener(): void {
-    if (listener || disposed) return;
-    listener = (changes, areaName) => {
-      if (areaName !== 'local') return;
+    if (detachListener || disposed) return;
+    detachListener = listenToLocalStorage((changes) => {
       if (SENT_URLS_KEY in changes) {
         void loadIntoMap(currentHost);
       }
@@ -56,8 +55,7 @@ export function createSentHistoryStore() {
         const next = changes[SHOW_SENT_MARKS_KEY]?.newValue;
         if (typeof next === 'boolean') enabled = next;
       }
-    };
-    browser.storage.onChanged.addListener(listener);
+    });
   }
 
   async function initialize(host: string): Promise<void> {
@@ -90,10 +88,8 @@ export function createSentHistoryStore() {
 
   function dispose(): void {
     disposed = true;
-    if (listener) {
-      browser.storage.onChanged.removeListener(listener);
-      listener = null;
-    }
+    detachListener?.();
+    detachListener = null;
   }
 
   return {

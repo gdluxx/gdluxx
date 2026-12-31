@@ -52,13 +52,15 @@ function warnUnsupportedOnce(): void {
   );
 }
 
+function isFull(): boolean {
+  return urls.size >= MAX_ACCUMULATED_URLS;
+}
+
 function addUrl(url: string): boolean {
   if (urls.has(url)) return false;
-  if (urls.size >= MAX_ACCUMULATED_URLS) {
-    warnCapOnce();
-    return false;
-  }
+  if (isFull()) return false;
   urls.add(url);
+  if (isFull()) warnCapOnce();
   return true;
 }
 
@@ -67,17 +69,18 @@ function readImageUrl(el: Element, attr: string): string | null {
   return raw ? resolveUrl(raw) : null;
 }
 
-function resolveContainer(config: TargetedExtractionConfig): Element | null {
+/** Null means it isn't on the page yet, undefined means it never will be. */
+function resolveContainer(config: TargetedExtractionConfig): Element | null | undefined {
   const { container } = config;
   if (container.via === 'body') return document.body;
   if (container.via === 'selector') {
     try {
       return document.querySelector(container.selector);
     } catch {
-      return null;
+      return undefined;
     }
   }
-  return null; // 'string' no DOM node to observe, filtered out before this is called
+  return undefined; // 'string' no DOM node to observe, filtered out before this is called
 }
 
 function seed(): void {
@@ -108,7 +111,7 @@ function clearPendingDebounce(): void {
 }
 
 function startObserving(): void {
-  if (!containerEl) return;
+  if (!containerEl || currentConfig?.images.via !== 'selector' || isFull()) return;
   observer = new MutationObserver((records) => {
     pendingRecords.push(...records);
     scheduleFlush();
@@ -117,7 +120,7 @@ function startObserving(): void {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ATTRIBUTE_FILTER,
+    attributeFilter: [...new Set([...ATTRIBUTE_FILTER, currentConfig.images.attr.toLowerCase()])],
   });
 }
 
@@ -136,7 +139,7 @@ function scheduleFlush(): void {
 }
 
 function checkContainerHealth(): void {
-  if (!containerEl || containerEl.isConnected) return;
+  if (!containerEl || containerEl.isConnected || isFull()) return;
   disconnectObserverOnly();
   containerEl = null;
   engageRecovery();
@@ -146,7 +149,12 @@ function checkContainerHealth(): void {
 function engageRecovery(): void {
   if (fallbackObserver || !currentConfig) return;
   fallbackObserver = new MutationObserver(() => scheduleRecoveryCheck());
-  fallbackObserver.observe(document.body, { childList: true, subtree: true });
+  fallbackObserver.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['id', 'class'],
+  });
 }
 
 function disengageRecovery(): void {
@@ -224,13 +232,20 @@ function flush(): void {
     }
   }
 
+  if (isFull()) {
+    disconnectObserverOnly();
+    clearPendingDebounce();
+  }
   if (grew) notify();
 }
 
 export function configure(config: TargetedExtractionConfig | null): void {
   const nextJson = config ? JSON.stringify(config) : null;
-  const containerLost = containerEl !== null && !containerEl.isConnected;
-  if (nextJson === activeConfigJson && !containerLost) return;
+  if (nextJson === activeConfigJson) {
+    checkContainerHealth();
+    if (currentConfig && !containerEl) attemptRecovery();
+    return;
+  }
 
   disconnectObserverOnly();
   disengageRecovery();
@@ -254,8 +269,10 @@ export function configure(config: TargetedExtractionConfig | null): void {
   }
 
   currentConfig = config;
-  containerEl = resolveContainer(config);
+  const resolved = resolveContainer(config);
+  containerEl = resolved ?? null;
   if (!containerEl) {
+    if (resolved === null) engageRecovery();
     notify();
     return;
   }

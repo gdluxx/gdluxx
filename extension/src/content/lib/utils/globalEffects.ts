@@ -9,14 +9,9 @@
  */
 
 import type { GlobalEffectsConfig } from '#src/content/types';
+import { pushEscapeLayer } from './escapeLayers';
 
 export function registerGlobalEffects(config: GlobalEffectsConfig): () => void {
-  const handleEscape = (event: KeyboardEvent) => {
-    if (event.isTrusted && event.key === 'Escape') {
-      config.onClose();
-    }
-  };
-
   const handleSaveShortcut = (event: KeyboardEvent) => {
     if (!event.isTrusted || !(event.ctrlKey || event.metaKey)) return;
     const key = (event.key ?? '').toLowerCase();
@@ -30,11 +25,11 @@ export function registerGlobalEffects(config: GlobalEffectsConfig): () => void {
     });
   };
 
-  window.addEventListener('keydown', handleEscape);
+  const popEscapeLayer = pushEscapeLayer(() => config.onClose());
   window.addEventListener('keydown', handleSaveShortcut);
 
   return () => {
-    window.removeEventListener('keydown', handleEscape);
+    popEscapeLayer();
     window.removeEventListener('keydown', handleSaveShortcut);
   };
 }

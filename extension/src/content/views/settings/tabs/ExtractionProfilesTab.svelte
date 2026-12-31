@@ -12,14 +12,19 @@
   import { Button, Info, Modal } from '#components/ui';
   import type { ExtractionProfileStore } from '#stores/extractionProfileStore.svelte';
   import type { GalleryDisplayConfig } from '#src/content/types';
+  import { areThumbSizesUsable } from '#src/shared/extractionProfiles';
   import { formatTimestamp, describeExtractionProfile } from '#utils/formatters';
 
   interface Props {
     extractionStore: ExtractionProfileStore;
     isConfigured: boolean;
+    onApplyProfile: (id: string) => void;
   }
 
-  let { extractionStore, isConfigured }: Props = $props();
+  const MIN_THUMB_SIZE = 50;
+  const MAX_THUMB_SIZE = 600;
+
+  let { extractionStore, isConfigured, onApplyProfile }: Props = $props();
 
   function cloneGalleryConfig(config: GalleryDisplayConfig): GalleryDisplayConfig {
     return {
@@ -30,6 +35,10 @@
 
   let galleryDraft = $derived(cloneGalleryConfig(extractionStore.galleryDefaults));
   let savingGallery = $state(false);
+  const thumbSizesValid = $derived(
+    areThumbSizesUsable(galleryDraft.thumbSizes) &&
+      galleryDraft.thumbSizes.every((size) => size >= MIN_THUMB_SIZE && size <= MAX_THUMB_SIZE),
+  );
 
   function syncTextareaValue(node: HTMLTextAreaElement, value: string | null | undefined) {
     const apply = (next: string | null | undefined) => {
@@ -307,7 +316,7 @@
                 <div class="flex flex-wrap gap-2">
                   <Button
                     variant="primary"
-                    onclick={() => extractionStore.applyProfile(profile.id)}
+                    onclick={() => onApplyProfile(profile.id)}
                   >
                     Apply
                   </Button>
@@ -375,8 +384,8 @@
             <input
               type="number"
               class="input input-bordered input-sm w-24"
-              min="50"
-              max="600"
+              min={MIN_THUMB_SIZE}
+              max={MAX_THUMB_SIZE}
               value={galleryDraft.thumbSizes[i]}
               oninput={(e) => {
                 const sizes: [number, number, number] = [...galleryDraft.thumbSizes];
@@ -386,6 +395,11 @@
             />
           {/each}
         </div>
+        {#if !thumbSizesValid}
+          <p class="text-error mt-1 text-xs">
+            Pick three different whole numbers from {MIN_THUMB_SIZE} to {MAX_THUMB_SIZE}.
+          </p>
+        {/if}
       </div>
 
       <div class="flex gap-2">
@@ -444,7 +458,7 @@
         <Button
           variant="primary"
           onclick={handleSaveGalleryDefaults}
-          disabled={savingGallery}
+          disabled={savingGallery || !thumbSizesValid}
         >
           {#if savingGallery}
             <span class="loading loading-sm loading-spinner"></span>

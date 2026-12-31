@@ -9,12 +9,11 @@
  */
 
 import { loadSettings, type Settings } from '#utils/settings';
-import browser from 'webextension-polyfill';
+import { listenToLocalStorage } from './storageEvents';
 
 // Cached settings for synchronous access
 
 let cachedSettings: Settings | null = null;
-let listenerAttached = false;
 
 export async function warmSettings(): Promise<void> {
   try {
@@ -28,12 +27,8 @@ export function getSettings(): Settings | null {
   return cachedSettings;
 }
 
-export function attachSettingsListener(): void {
-  if (listenerAttached) return;
-
-  browser.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== 'local') return;
-
+export function attachSettingsListener(): () => void {
+  return listenToLocalStorage((changes) => {
     const settingsKeys = [
       'gdluxx_hotkey',
       'gdluxx_hotkey_enabled',
@@ -51,6 +46,4 @@ export function attachSettingsListener(): void {
       void warmSettings();
     }
   });
-
-  listenerAttached = true;
 }

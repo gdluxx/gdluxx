@@ -8,6 +8,8 @@
  * as published by the Free Software Foundation.
  */
 
+import { lockPageScroll, unlockPageScroll } from './scrollLock';
+
 const OVERLAY_HOST_ID = 'gdluxx-linkextractor-overlay';
 const OVERLAY_CONTAINER_ID = 'gdluxx-overlay-container';
 const OVERLAY_STYLE_ID = 'gdluxx-overlay-base-style';
@@ -40,15 +42,6 @@ function applyHostStyles(host: HTMLDivElement) {
   host.style.zIndex = '2147483647';
 }
 
-function disableBackgroundScroll(disabled: boolean) {
-  try {
-    document.documentElement.style.overflow = disabled ? 'hidden' : '';
-    document.body.style.overflow = disabled ? 'hidden' : '';
-  } catch {
-    // ignore
-  }
-}
-
 let overlay: EnsureResult | null = null;
 
 export function ensureShadowHost(): EnsureResult {
@@ -72,7 +65,7 @@ export function ensureShadowHost(): EnsureResult {
   }
 
   if (!overlay.host.isConnected) document.body.append(overlay.host);
-  disableBackgroundScroll(true);
+  lockPageScroll();
 
   return overlay;
 }
@@ -80,7 +73,7 @@ export function ensureShadowHost(): EnsureResult {
 export function removeShadowHost(): void {
   overlay?.host.remove();
   overlay = null;
-  disableBackgroundScroll(false);
+  unlockPageScroll();
 }
 
 export function injectCssIntoShadow(root: ShadowRoot, css: string, id = 'gdluxx-inline-style') {

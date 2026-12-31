@@ -11,7 +11,6 @@
 <script lang="ts">
   /* global Event, HTMLSelectElement */
   import { untrack } from 'svelte';
-  import browser from 'webextension-polyfill';
   import { Icon } from '#components/ui';
   import { ToastContainer } from '#components/ui';
   import { registerGlobalEffects, focusElementOnce } from '#utils/globalEffects';
@@ -37,6 +36,7 @@
   import { ExtractionSection } from '#views/shared/extraction';
   import StatusBar from '#views/main/StatusBar.svelte';
   import { API_KEY_KEY, SERVER_URL_KEY } from '#src/shared/connection';
+  import { listenToLocalStorage } from '#src/shared/storageEvents';
   import { applyThemeToShadowRoot } from '#src/content/overlayHost';
   import { createAppStore } from '#stores/app.svelte';
   import { createSelectionStore } from '#stores/selectionStore.svelte';
@@ -135,6 +135,11 @@
     selection.replace(result.newSelection);
   }
 
+  function resetExtraction() {
+    extractionProfiles.setExtractionMode(extractionProfiles.extraction.mode);
+    populate();
+  }
+
   function resetSubs() {
     if (
       extractionProfiles.modifiedUrls.size > 0 &&
@@ -195,18 +200,13 @@
     return () => sentHistory.dispose();
   });
 
-  $effect(() => {
-    const handleStorageChange: Parameters<typeof browser.storage.onChanged.addListener>[0] = (
-      changes,
-      area,
-    ) => {
-      if (area === 'local' && (SERVER_URL_KEY in changes || API_KEY_KEY in changes)) {
+  $effect(() =>
+    listenToLocalStorage((changes) => {
+      if (SERVER_URL_KEY in changes || API_KEY_KEY in changes) {
         void appStore.refreshConnection();
       }
-    };
-    browser.storage.onChanged.addListener(handleStorageChange);
-    return () => browser.storage.onChanged.removeListener(handleStorageChange);
-  });
+    }),
+  );
 
   $effect(() => {
     const unsubscribe = onChange(() => {
@@ -515,7 +515,8 @@
             onimagesourcechange={(src) => extractionProfiles.setImageSource(src)}
             onapplyextraction={populate}
             onapplysubstitutions={applySubs}
-            onreset={resetSubs}
+            onresetextraction={resetExtraction}
+            onresetsubstitutions={resetSubs}
             onsaveprofile={() => onSaveProfile()}
             ondeleteprofile={onDeleteProfile}
             onignoreprofile={() => extractionProfiles.ignoreProfile()}
@@ -649,6 +650,7 @@
           <ExtractionProfilesTab
             extractionStore={extractionProfiles}
             {isConfigured}
+            {onApplyProfile}
           />
         {/if}
         {#if activeSettingsTab === 'cookies'}

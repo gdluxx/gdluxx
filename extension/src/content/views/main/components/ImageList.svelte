@@ -9,6 +9,7 @@
   -->
 
 <script lang="ts">
+  import { SvelteSet } from 'svelte/reactivity';
   import { Badge, Info } from '#components/ui';
   import { isHttpUrl } from '#src/shared/urlProtocol';
   import type { UrlModification } from '#utils/substitutionSession';
@@ -44,12 +45,7 @@
     sentStatuses?: ReadonlyMap<string, SentStatus>;
   } = $props();
 
-  let imageErrors = $state<Set<string>>(new Set());
-
-  function handleImageError(url: string) {
-    imageErrors.add(url);
-    imageErrors = imageErrors; // Trigger reactivity
-  }
+  const failedPreviews = new SvelteSet<string>();
 
   function getDisplayUrl(url: string): string {
     const modification = urlModifications.get(url);
@@ -163,8 +159,8 @@
                     loading="lazy"
                     decoding="async"
                     referrerpolicy="no-referrer"
-                    style:display={imageErrors.has(url) ? 'none' : 'block'}
-                    onerror={() => handleImageError(url)}
+                    style:display={failedPreviews.has(getDisplayUrl(url)) ? 'none' : 'block'}
+                    onerror={() => failedPreviews.add(getDisplayUrl(url))}
                   />
                 </td>
               {/if}

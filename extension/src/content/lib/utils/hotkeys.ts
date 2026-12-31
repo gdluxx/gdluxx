@@ -23,13 +23,24 @@ export interface HotkeyValidationResult {
   error?: string;
 }
 
+function normalizeKey(key: string): string {
+  if (key === ' ' || key === 'Spacebar') return 'Space';
+  return key.length === 1 ? key.toUpperCase() : key;
+}
+
+function toComparableKey(key: string): string {
+  return normalizeKey(key).toLowerCase();
+}
+
 export function parseHotkey(hotkey: string): ParsedHotkey {
-  const parts = hotkey.trim().split('+');
-  const key = parts.pop() || '';
+  const trimmed = hotkey.trim();
+  const keyIsPlus = trimmed === '+' || trimmed.endsWith('++');
+  const parts = (keyIsPlus ? trimmed.slice(0, -1) : trimmed).split('+');
+  const lastPart = parts.pop() ?? '';
   const modifiers = new Set(parts.map((part) => part.toLowerCase()));
 
   return {
-    key: key.toLowerCase(),
+    key: toComparableKey(keyIsPlus ? '+' : lastPart),
     ctrl: modifiers.has('ctrl') || modifiers.has('control'),
     alt: modifiers.has('alt'),
     shift: modifiers.has('shift'),
@@ -43,7 +54,7 @@ export function matchesHotkey(event: KeyboardEvent, definition: string): boolean
   if (!!hotkey.alt !== event.altKey) return false;
   if (!!hotkey.shift !== event.shiftKey) return false;
   if (!!hotkey.meta !== event.metaKey) return false;
-  return (event.key ?? '').toLowerCase() === hotkey.key;
+  return toComparableKey(event.key ?? '') === hotkey.key;
 }
 
 type HotkeySlot = 'hotkey' | 'sendTabHotkey' | 'galleryHotkey';
@@ -90,17 +101,10 @@ export function captureHotkey(event: KeyboardEvent): string | null {
   if (event.shiftKey) parts.push('Shift');
   if (event.metaKey) parts.push('Meta');
 
-  let key = event.key;
-  if (key === ' ') key = 'Space';
-  if (key.startsWith('Arrow')) {
-    key = `Arrow${key.slice(5, 6).toUpperCase()}${key.slice(6)}`;
-  }
-  if (key && !['Control', 'Alt', 'Shift', 'Meta'].includes(key)) {
-    const normalizedKey = key.length === 1 ? key.toUpperCase() : key;
-    parts.push(normalizedKey);
-  }
+  const { key } = event;
+  if (parts.length === 0 || !key || ['Control', 'Alt', 'Shift', 'Meta'].includes(key)) return null;
 
-  return parts.length > 1 ? parts.join('+') : null;
+  return [...parts, normalizeKey(key)].join('+');
 }
 
 /** The document only reports the host of a focused shadow root, so look inside our own roots. */

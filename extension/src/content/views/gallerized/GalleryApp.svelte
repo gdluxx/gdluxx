@@ -13,6 +13,7 @@
   import { createGallerizedStore } from '#stores/gallerizedStore.svelte';
   import { createExtractionProfileStore } from '#stores/extractionProfileStore.svelte';
   import { createSentHistoryStore } from '#stores/sentHistoryStore.svelte';
+  import { pushEscapeLayer } from '#utils/escapeLayers';
   import { readGalleryThumbSize } from '#utils/persistence';
   import { configure, count, isActive, onChange, reset, snapshot } from '#utils/scrollAccumulator';
   import GalleryButton from './GalleryButton.svelte';
@@ -62,18 +63,26 @@
   });
 
   function handleKeydown(e: KeyboardEvent): void {
-    if (!e.isTrusted || !store.open) return;
-    if (e.key === 'Escape') {
-      if (store.lightboxOpen) store.closeLightbox();
-      else if (store.selectMode) store.exitSelectMode();
-      else store.closeGallery();
-      return;
-    }
-    if (store.lightboxOpen) {
-      if (e.key === 'ArrowLeft') store.navigateLightbox(-1);
-      if (e.key === 'ArrowRight') store.navigateLightbox(1);
-    }
+    if (!e.isTrusted || !store.open || !store.lightboxOpen) return;
+    if (e.key === 'ArrowLeft') store.navigateLightbox(-1);
+    if (e.key === 'ArrowRight') store.navigateLightbox(1);
   }
+
+  $effect(() => {
+    if (store.open) return pushEscapeLayer(store.closeGallery, 'gallery');
+  });
+
+  $effect(() => {
+    if (store.open && store.selectMode) return pushEscapeLayer(store.exitSelectMode, 'gallery');
+  });
+
+  $effect(() => {
+    if (store.open && store.lightboxOpen) return pushEscapeLayer(store.closeLightbox, 'gallery');
+  });
+
+  $effect(() => {
+    if (store.sdOpen) return pushEscapeLayer(store.closeSd, 'gallery');
+  });
 
   // The root is closed, so document listeners only ever see its host as the target
   function handleRootClick(e: Event): void {

@@ -13,6 +13,8 @@
   import { scale } from 'svelte/transition';
   import { quintOut } from 'svelte/easing';
   import Icon from './Icon.svelte';
+  import { pushEscapeLayer } from '#utils/escapeLayers';
+  import { getFocusedElement } from '#utils/focus';
 
   type ModalSize = 'sm' | 'md' | 'lg' | 'xl' | 'full';
 
@@ -53,7 +55,7 @@
 
   $effect(() => {
     if (show && modalElement) {
-      previousActiveElement = document.activeElement;
+      previousActiveElement = getFocusedElement(modalElement);
 
       modalElement.focus();
 
@@ -66,6 +68,13 @@
     }
   });
 
+  $effect(() => {
+    if (!show) return;
+    return pushEscapeLayer(() => {
+      if (closeOnEscape) onClose?.();
+    });
+  });
+
   function handleBackdropClick(event: MouseEvent) {
     if (event.target === event.currentTarget && closeOnBackdrop && onClose) {
       onClose();
@@ -73,16 +82,10 @@
   }
 
   function handleModalKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape' && closeOnEscape && onClose) {
-      event.preventDefault();
-      onClose();
-      return;
-    }
-
     // Trap focus within modal on Tab
     if (event.key === 'Tab' && modalElement) {
       const focusableElements = modalElement.querySelectorAll(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        ':is(button, input, select, textarea):not(:disabled), [href], [tabindex]:not([tabindex="-1"])',
       );
 
       if (focusableElements.length === 0) return;
@@ -90,15 +93,17 @@
       const firstFocusable = focusableElements[0] as HTMLElement;
       const lastFocusable = focusableElements[focusableElements.length - 1] as HTMLElement;
 
+      const focused = getFocusedElement(modalElement);
+
       if (event.shiftKey) {
         // Shift + Tab - going backwards
-        if (document.activeElement === firstFocusable || document.activeElement === modalElement) {
+        if (focused === firstFocusable || focused === modalElement) {
           event.preventDefault();
           lastFocusable?.focus();
         }
       } else {
         // Tab - going forwards
-        if (document.activeElement === lastFocusable) {
+        if (focused === lastFocusable) {
           event.preventDefault();
           firstFocusable?.focus();
         }

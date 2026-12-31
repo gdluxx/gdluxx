@@ -100,6 +100,7 @@
     if (e.key === 'Enter') {
       handleEditSubmit();
     } else if (e.key === 'Escape') {
+      e.stopPropagation();
       stopEditing();
     }
   }
