@@ -40,6 +40,7 @@
   let exportBusy = $state(false);
   let importOpen = $state(false);
   let extractionDeleteBusy = $state(false);
+  let extractionDeleteOpen = $state(false);
   let extractionEditorOpen = $state(false);
   let extractionEditorProfile = $state<ExtractionProfile | null>(null);
   let extractionProfileDeleteId = $state<string | null>(null);
@@ -102,6 +103,8 @@
       a.click();
       URL.revokeObjectURL(url);
       toastStore.success('Export complete');
+    } catch (err) {
+      toastStore.error('Export failed', err instanceof Error ? err.message : 'Unknown error');
     } finally {
       exportBusy = false;
     }
@@ -143,6 +146,7 @@
         toastStore.error('Delete failed', payload?.error ?? `Server error: ${response.status}`);
         return;
       }
+      extractionDeleteOpen = false;
       toastStore.success('Extraction backup deleted');
       await invalidateAll();
     } catch (err) {
@@ -292,9 +296,9 @@
             variant="outline-danger"
             size="sm"
             disabled={extractionDeleteBusy}
-            onclick={confirmDeleteExtractionBackup}
+            onclick={() => (extractionDeleteOpen = true)}
           >
-            {extractionDeleteBusy ? 'Deleting…' : 'Delete backup'}
+            Delete backup
           </Button>
         </div>
       {/if}
@@ -378,6 +382,17 @@
       }}
     />
   {/if}
+
+  <ConfirmModal
+    show={extractionDeleteOpen}
+    title="Delete extraction backup?"
+    message={`This removes ${pluralize(extractionProfiles.length, 'extraction profile')} saved for "${selectedKeyName}". They will not be removed from extensions that already restored them.`}
+    confirmText="Delete backup"
+    confirmVariant="danger"
+    confirmLoading={extractionDeleteBusy}
+    onCancel={() => (extractionDeleteOpen = false)}
+    onConfirm={confirmDeleteExtractionBackup}
+  />
 
   <ConfirmModal
     show={extractionProfileDeleteId !== null}

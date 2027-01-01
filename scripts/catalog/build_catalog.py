@@ -68,6 +68,11 @@ def fetch_bytes(source: str) -> bytes:
     return Path(source).read_bytes()
 
 
+def describe_source(source: str) -> str:
+    """URL as given, or just the file name so home folders stay out of the repo."""
+    return source if _URL_RE.match(source) else f"file:{Path(source).name}"
+
+
 def derive_site_fam(name: str) -> tuple[str | None, str | None]:
     """Site/family for an option name"""
     parts = name.split(".")
@@ -219,6 +224,7 @@ def build_provenance(
         options: list[dict[str, Any]],
         source_url: str,
         source_sha256: str,
+        sites_url: str | None,
         sites_sha256: str | None,
         site_count: int,
 ) -> dict[str, Any]:
@@ -227,6 +233,7 @@ def build_provenance(
         "sourceRef": SOURCE_REF,
         "sourceUrl": source_url,
         "sourceSha256": source_sha256,
+        "sitesUrl": sites_url,
         "sitesSha256": sites_sha256,
         "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "generatorVersion": GENERATOR_VERSION,
@@ -237,7 +244,9 @@ def build_provenance(
 
 def build_artifact(
         result: dict[str, Any],
+        source_url: str,
         source_sha256: str,
+        sites_url: str | None,
         sites_text: str | None,
         sites_sha256: str | None,
 ) -> dict[str, Any]:
@@ -259,7 +268,13 @@ def build_artifact(
         "format": "gdluxx-gallery-dl-catalog",
         "schemaVersion": 1,
         "provenance": build_provenance(
-            entries, options, DEFAULT_SOURCE_URL, source_sha256, sites_sha256, len(sites)
+            entries,
+            options,
+            source_url,
+            source_sha256,
+            sites_url,
+            sites_sha256,
+            len(sites),
         ),
         "sections": build_sections(entries),
         "options": options,
@@ -312,7 +327,14 @@ def main(argv: list[str] | None = None) -> int:
     sites_sha256 = hashlib.sha256(sites_raw_bytes).hexdigest()
     sites_text = sites_raw_bytes.decode("utf-8")
 
-    artifact = build_artifact(result, source_sha256, sites_text, sites_sha256)
+    artifact = build_artifact(
+        result,
+        describe_source(args.rst),
+        source_sha256,
+        describe_source(args.sites),
+        sites_text,
+        sites_sha256,
+    )
 
     out_path = Path(args.out) if args.out else default_out_path()
     encoded = json.dumps(artifact, ensure_ascii=False, separators=(",", ":")) + "\n"

@@ -13,12 +13,14 @@ import type { OptionWithSource } from '$lib/types/command-form';
 import type { Option } from '$lib/types/options';
 import {
   allOptions,
+  displayOptionValue,
   getOptionCapability,
   hasRestrictedProhibitedSelection,
   hasRestrictedProhibitedUserSelection,
   initialOptionValue,
   isSubmittableOption,
   isValidRangeValue,
+  SENSITIVE_MASK,
 } from '$lib/utils/commandOptions';
 
 const loggerWarnMock = vi.fn();
@@ -309,5 +311,14 @@ describe('isSubmittableOption', () => {
 
   test('never hides what the user picked', () => {
     expect(isSubmittableOption('retired-option', { value: 'x', source: 'user' })).toBe(true);
+  });
+});
+
+describe('displayOptionValue', () => {
+  test('masks sensitive options and leaves the rest alone', () => {
+    expect(displayOptionValue('password', 'hunter2')).toBe(SENSITIVE_MASK);
+    expect(displayOptionValue('proxy', 'http://user:pass@host')).toBe(SENSITIVE_MASK);
+    expect(displayOptionValue('retries', 5)).toBe(5);
+    expect(displayOptionValue('not-an-option', 'x')).toBe('x');
   });
 });

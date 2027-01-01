@@ -49,7 +49,7 @@
   }: Props = $props();
   /* eslint-enable prefer-const */
 
-  const toggleId = $state(`toggle-${Math.random().toString(36).substr(2, 9)}`);
+  const toggleId = $props.id();
 
   const sizeClasses: Record<ToggleSize, { track: string; thumb: string; label: string }> = {
     sm: {
@@ -132,7 +132,7 @@
     onchange?.(target.checked);
   }
 
-  const inputId = $derived(id ?? toggleId);
+  const inputId = $derived(id ?? `toggle-${toggleId}`);
 
   const ariaAttributes = $derived<Record<string, string | undefined>>({
     'aria-label': ariaLabel ?? label,

@@ -112,7 +112,7 @@ function isExtensionApiRoute(pathname: string): boolean {
 // only builds chrome and firefox targets.
 const EXTENSION_ORIGIN_SCHEMES = ['chrome-extension://', 'moz-extension://'];
 
-// Mirrors better-auth.ts's resolveAppBaseURL. Read per-request (not cached at
+// Mirrors environment.ts's resolveAppBaseURL. Read per-request (not cached at
 // module load) so a boot-time-unset ORIGIN doesn't wrongly freeze this closed.
 function resolveAppOrigin(): string | undefined {
   const baseURL = process.env.APP_BASE_URL || process.env.ORIGIN;

@@ -17,7 +17,8 @@ import { randomBytes } from 'crypto';
 import { existsSync, readFileSync } from 'fs';
 import { v4 as uuidv4 } from 'uuid';
 import { openDatabase } from '$lib/server/database';
-import { assertAuthSecretConfigured } from '$lib/server/environment';
+import { assertAuthSecretConfigured, resolveAppBaseURL } from '$lib/server/environment';
+import { PASSWORD_ATTEMPT_LIMIT } from './passwordAttempts';
 import { migrateApiKeyTable, backfillApiKeyPermissions } from './apiKeyTableMigration';
 import { normalizeBooleanOptionValues } from '$lib/server/optionValueMigration';
 import { migrateExtensionBackups } from '$lib/server/extensionBackupsMigration';
@@ -34,6 +35,8 @@ if (!building) {
     console.warn('AUTH_SECRET is not set. Generate one with: openssl rand -hex 32');
   }
 }
+
+const appBaseURL = resolveAppBaseURL();
 
 const db = openDatabase();
 
@@ -114,20 +117,15 @@ function isIpAddress(str: string): boolean {
   return ipv4Regex.test(schemeRemoved);
 }
 
-function resolveAppBaseURL(): string | undefined {
-  return process.env.APP_BASE_URL || process.env.ORIGIN || undefined;
-}
-
 // NOTE: ORIGIN feeds both this Better-Auth validation and SvelteKit's own
 // CSRF check; the two are enforced independently
 function buildTrustedOrigins(): string[] {
   const host: string | undefined = process.env.HOST;
   const port: string | undefined = process.env.PORT;
-  const baseURL: string | undefined = resolveAppBaseURL();
   const trustedOrigins: string[] = [];
 
-  if (baseURL) {
-    trustedOrigins.push(new URL(baseURL).origin);
+  if (appBaseURL) {
+    trustedOrigins.push(new URL(appBaseURL).origin);
   }
 
   // If env variables aren't during build time
@@ -168,8 +166,8 @@ function buildTrustedOrigins(): string[] {
 }
 
 // Derive Secure directly from the configured origin so library parsing changes
-// cannot alter it. An absent or invalid origin defers to Better Auth's
-// environment fallback.
+// cannot alter it. An absent origin defers to Better Auth's environment
+// fallback.
 function resolveSecureCookies(): boolean | undefined {
   const value: string | undefined = process.env.USE_SECURE_COOKIES;
   if (value === 'true') {
@@ -178,15 +176,7 @@ function resolveSecureCookies(): boolean | undefined {
   if (value === 'false') {
     return false;
   }
-  const baseURL: string | undefined = resolveAppBaseURL();
-  if (!baseURL) {
-    return undefined;
-  }
-  try {
-    return new URL(baseURL).protocol === 'https:';
-  } catch {
-    return undefined;
-  }
+  return appBaseURL ? new URL(appBaseURL).protocol === 'https:' : undefined;
 }
 
 // Better Auth's default derives the client IP from X-Forwarded-For.
@@ -216,7 +206,7 @@ export const auth = betterAuth({
   // key; at runtime `building` is false and an absent AUTH_SECRET has already
   // aborted boot above.
   secret: building ? randomBytes(32).toString('hex') : process.env.AUTH_SECRET,
-  baseURL: resolveAppBaseURL(),
+  baseURL: appBaseURL,
   emailAndPassword: {
     enabled: true,
     autoSignIn: true,
@@ -267,7 +257,7 @@ export const auth = betterAuth({
     window: 60,
     max: 100,
     customRules: {
-      '/sign-in/email': { window: 60, max: 5 },
+      '/sign-in/email': PASSWORD_ATTEMPT_LIMIT,
     },
   },
   // The app never calls auth.api.listSessions (it lists sessions via

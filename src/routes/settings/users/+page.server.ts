@@ -12,6 +12,7 @@ import { fail, redirect } from '@sveltejs/kit';
 import { dev } from '$app/environment';
 import { isAPIError } from 'better-auth/api';
 import { auth } from '$lib/server/auth/better-auth';
+import { allowPasswordAttempt, clearPasswordAttempts } from '$lib/server/auth/passwordAttempts';
 import {
   getSessionTokenById,
   listActiveSessions,
@@ -109,6 +110,13 @@ export const actions: Actions = {
         return fail(400, { error: 'That is already your email address.', success: false });
       }
 
+      if (!allowPasswordAttempt(user.id)) {
+        return fail(429, {
+          error: 'Too many password attempts. Wait a minute and try again.',
+          success: false,
+        });
+      }
+
       const ctx = await auth.$context;
 
       const accounts = await ctx.internalAdapter.findAccounts(user.id);
@@ -122,6 +130,8 @@ export const actions: Actions = {
       if (!passwordOk) {
         return fail(400, { error: 'Current password is incorrect.', success: false });
       }
+
+      clearPasswordAttempts(user.id);
 
       await auth.api.changeEmail({
         body: { newEmail },

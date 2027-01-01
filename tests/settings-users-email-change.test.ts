@@ -49,6 +49,9 @@ vi.mock('node:fs', async (importOriginal) => {
 const { auth } = await import('$lib/server/auth/better-auth');
 const { actions } = await import('../src/routes/settings/users/+page.server');
 
+const { PASSWORD_ATTEMPT_LIMIT, allowPasswordAttempt, clearPasswordAttempts } =
+  await import('$lib/server/auth/passwordAttempts');
+
 const PASSWORD = 'correct-horse-battery-staple';
 
 function getUserEmail(userId: string): string {
@@ -177,5 +180,42 @@ describe('changeEmail action', () => {
       });
     }
     expect(getUserEmail((user as { id: string }).id)).toBe('owner4@example.test');
+  });
+
+  test('too many wrong passwords: 429, even with the right one', async () => {
+    db.exec('DELETE FROM user');
+    const { cookie, user, session } = await signUpAndGetSession('owner5@example.test');
+    const attempt = async (currentPassword: string) => {
+      const result = await actions.changeEmail(
+        buildEvent(
+          cookie,
+          { newEmail: 'new-owner5@example.test', currentPassword },
+          { locals: { user, session } },
+        ),
+      );
+      return isActionFailure(result) ? result.status : 200;
+    };
+
+    for (let i = 0; i < PASSWORD_ATTEMPT_LIMIT.max; i++) {
+      expect(await attempt('totally-wrong-password')).toBe(400);
+    }
+    expect(await attempt(PASSWORD)).toBe(429);
+    expect(getUserEmail((user as { id: string }).id)).toBe('owner5@example.test');
+  });
+});
+
+describe('allowPasswordAttempt', () => {
+  test('opens back up after the window and after a clear', () => {
+    const { max, window } = PASSWORD_ATTEMPT_LIMIT;
+    const attempts = (now: number) =>
+      Array.from({ length: max + 1 }, () => allowPasswordAttempt('someone', now));
+
+    expect(attempts(0)).toEqual([...Array(max).fill(true), false]);
+    expect(allowPasswordAttempt('someone', window * 1000 - 1)).toBe(false);
+    expect(allowPasswordAttempt('someone', window * 1000)).toBe(true);
+
+    attempts(window * 1000);
+    clearPasswordAttempts('someone');
+    expect(allowPasswordAttempt('someone', window * 1000)).toBe(true);
   });
 });

@@ -25,6 +25,13 @@ export const optionsById: ReadonlyMap<string, Option> = new Map(
 
 export const SENSITIVE_MASK = '••••••••';
 
+export function displayOptionValue(
+  optionId: string,
+  value: string | number | boolean,
+): string | number | boolean {
+  return optionsById.get(optionId)?.sensitive ? SENSITIVE_MASK : value;
+}
+
 export interface OptionCapability {
   canAdd: boolean;
   canEdit: boolean;

@@ -77,12 +77,11 @@
   onMount(() => {
     checkMobile();
 
-    jobStore
-      .loadSummary()
-      .then(() => jobStore.refreshActiveJobs())
-      .catch((error) => logger.error('Failed to load jobs summary:', error));
-
     if (data.user) {
+      jobStore
+        .loadSummary()
+        .then(() => jobStore.refreshActiveJobs())
+        .catch((error) => logger.error('Failed to load jobs summary:', error));
       void scheduleNotificationStore.loadSummary();
     }
 
@@ -203,6 +202,8 @@
             defaultCollapsed={false}
             onNavigate={handleNavigate}
             {isMobile}
+            {user}
+            {appVersion}
           />
         </div>
       {/if}

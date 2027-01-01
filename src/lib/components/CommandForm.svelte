@@ -19,6 +19,7 @@
   import {
     buildCommandPreview,
     detectConflicts,
+    displayOptionValue,
     getActiveMutuallyExclusive,
     getEmptyValueOptions,
     hasRestrictedProhibitedSelection,
@@ -455,7 +456,7 @@
         title="Site Rules Detected"
         class="mx-4 p-4"
       >
-        {#each siteConfigData as config (config.url)}
+        {#each siteConfigData as config, index (index)}
           <div
             class="config-item flex items-center justify-between rounded-surface bg-surface-elevated px-3 py-2 border-strong"
           >
@@ -490,7 +491,7 @@
           <p class="text-sm">Your selections will override the following automated site rules:</p>
 
           <ul class="list-disc space-y-1 pl-5 text-sm">
-            {#each detectedConflicts as conflict (conflict.optionId)}
+            {#each detectedConflicts as conflict, index (index)}
               {@const option = optionsById.get(conflict.optionId)}
               {#if option}
                 <li>
@@ -501,11 +502,14 @@
                   <br />
                   Your
                   <code class="rounded-surface bg-surface-elevated px-1 text-xs"
-                    >{option.command} = {conflict.userValue}</code
+                    >{option.command} = {displayOptionValue(option.id, conflict.userValue)}</code
                   >
                   will override
                   <code class="rounded-surface bg-surface-elevated px-1 text-xs"
-                    >{option.command} = {conflict.siteRuleValue}</code
+                    >{option.command} = {displayOptionValue(
+                      option.id,
+                      conflict.siteRuleValue,
+                    )}</code
                   >
                 </li>
               {/if}
@@ -617,7 +621,8 @@
     {#if formError}
       <Info
         variant="warning"
-        dismissible>{formError}</Info
+        dismissible
+        onDismiss={() => (formError = null)}>{formError}</Info
       >
     {/if}
 

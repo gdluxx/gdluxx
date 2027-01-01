@@ -9,13 +9,14 @@
   -->
 
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { Button, Chip, Modal, Toggle, Tooltip, Spinner } from '$lib/components/ui';
   import { Icon } from '$lib/components/index';
   import optionsData from '$lib/assets/options.json';
   import type { Option, OptionsData } from '$lib/types/options';
   import type { GalleryDlMode } from '$lib/types/gallery-dl-mode';
   import type { SiteConfig } from '$lib/server/siteConfigManager';
-  import { getOptionCapability } from '$lib/utils/commandOptions';
+  import { getOptionCapability, initialOptionValue } from '$lib/utils/commandOptions';
 
   const typedOptionsData = optionsData as OptionsData;
 
@@ -53,12 +54,19 @@
   let errors = $state<Record<string, string>>({});
   const prohibitedOptionIdSet = $derived(new Set(prohibitedOptionIds));
 
-  $effect(() => {
+  function seedForm() {
+    errors = {};
     formData.site_pattern = config?.site_pattern ?? '';
     formData.display_name = config?.display_name ?? '';
     formData.cli_options = new Map(config?.cli_options ?? []);
     formData.is_default = config?.is_default ?? false;
     formData.enabled = config?.enabled !== false;
+  }
+
+  $effect(() => {
+    if (show) {
+      untrack(seedForm);
+    }
   });
 
   // Watch for site selection from dropdown
@@ -88,8 +96,7 @@
       return;
     }
 
-    const value = option.type === 'boolean' ? true : (option.defaultValue ?? true);
-    formData.cli_options.set(option.id, value);
+    formData.cli_options.set(option.id, initialOptionValue(option));
     formData.cli_options = new Map(formData.cli_options);
   }
 
@@ -110,7 +117,7 @@
 
   function handleOptionInputChange(event: Event, optionId: string, type: 'string' | 'number') {
     const target = event.target as HTMLInputElement;
-    const value = type === 'number' ? Number(target.value) : target.value;
+    const value = type === 'number' && target.value !== '' ? Number(target.value) : target.value;
     updateOptionValue(optionId, value);
   }
 
@@ -317,7 +324,8 @@
                     {#if formData.cli_options.has(option.id) && option.type !== 'boolean'}
                       {#if option.type === 'string'}
                         <input
-                          type="text"
+                          type={option.sensitive ? 'password' : 'text'}
+                          autocomplete={option.sensitive ? 'new-password' : 'off'}
                           value={formData.cli_options.get(option.id) ?? ''}
                           oninput={(e) => handleOptionInputChange(e, option.id, 'string')}
                           placeholder="Enter value..."

@@ -12,6 +12,7 @@
   import { Button, Field, Modal } from '$lib/components/ui';
   import type { OptionWithSource } from '$lib/types/command-form';
   import { Icon } from '$lib/components/index';
+  import { displayOptionValue } from '$lib/utils/commandOptions';
 
   interface SaveSiteRuleModalProps {
     show: boolean;
@@ -171,7 +172,7 @@
               <div class="max-h-32 space-y-1 overflow-y-auto">
                 {#each getUserOptions() as [id, value] (id)}
                   <div class="font-mono text-xs text-foreground">
-                    {id}: {value}
+                    {id}: {displayOptionValue(id, value)}
                   </div>
                 {/each}
               </div>

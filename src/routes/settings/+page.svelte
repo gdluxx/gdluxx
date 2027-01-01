@@ -12,7 +12,6 @@
   import { resolve } from '$app/paths';
   import type { ResolvedPathname } from '$app/types';
   import { PageLayout } from '$lib/components/ui';
-  import { Button } from '$lib/components/ui';
   import { Icon } from '$lib/components';
   import type { IconName } from '$lib/types/icons';
 
@@ -91,14 +90,11 @@
           </div>
         </div>
         <div class="mt-4">
-          <a href={page.href}>
-            <Button
-              variant="outline-primary"
-              size="sm"
-              class="w-full"
-            >
-              Configure {page.name}
-            </Button>
+          <a
+            href={page.href}
+            class="inline-flex w-full items-center justify-center rounded-control border border-primary bg-transparent px-3 py-1 text-sm font-medium text-primary transition-all duration-fast ease-in-out hover:-translate-y-0.5 hover:bg-primary/10 hover:shadow-raised active:translate-y-0 active:bg-primary/20"
+          >
+            Configure {page.name}
           </a>
         </div>
       </div>

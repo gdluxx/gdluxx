@@ -12,6 +12,7 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { userSettingsManager } from '$lib/server/userSettingsManager';
 import { AVAILABLE_THEMES, type ThemeName } from '$lib/themes/themeUtils';
+import { parseJson } from '$lib/server/validation/zod';
 import { z } from 'zod';
 
 // Validation schema for user settings
@@ -44,19 +45,12 @@ export const POST: RequestHandler = async ({ request, locals }) => {
       return json({ success: false, error: 'Not authenticated' }, { status: 401 });
     }
 
-    const body = await request.json();
-
-    // Validate the request body
-    const validationResult = UserSettingsSchema.safeParse(body);
-    if (!validationResult.success) {
-      const errorMessages = validationResult.error.issues
-        .map((err) => `${err.path.join('.')}: ${err.message}`)
-        .join(', ');
-      return json({ success: false, error: `Invalid settings: ${errorMessages}` }, { status: 400 });
+    const parsed = await parseJson(request, UserSettingsSchema);
+    if ('errorResponse' in parsed) {
+      return parsed.errorResponse;
     }
 
-    const validatedSettings = validationResult.data;
-    userSettingsManager.updateUserSettings(user.id, validatedSettings);
+    userSettingsManager.updateUserSettings(user.id, parsed.data);
 
     return json({ success: true, message: 'Settings updated successfully' });
   } catch (_error) {

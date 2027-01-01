@@ -16,6 +16,7 @@
   import {
     API_KEY_EXPIRY_DAYS,
     API_KEY_VALIDATION,
+    getExpirationChip,
     validateApiKeyInput,
     type ApiKey,
   } from '$lib/apikey';
@@ -42,7 +43,6 @@
 
   type SortKey = 'createdAt' | 'lastUsedAt';
   type SortDir = 'asc' | 'desc';
-  type ExpirationVariant = 'danger' | 'warning' | 'outline-info' | 'outline-primary';
 
   let apiKeys = $state<ApiKey[]>([]);
   let newKeyName = $state('');
@@ -112,37 +112,6 @@
 
   resetCreateForm();
 
-  function isExpired(expiresAt: string | null | undefined): boolean {
-    if (!expiresAt) {
-      return false;
-    }
-    return new Date(expiresAt) <= new Date();
-  }
-
-  function getExpirationChip(expiresAt: string | null | undefined): {
-    label: string;
-    variant: ExpirationVariant;
-  } {
-    if (!expiresAt) {
-      return { label: 'Never expires', variant: 'outline-info' };
-    }
-
-    const expDate = new Date(expiresAt);
-    const now = new Date();
-    const diffDays = Math.ceil((expDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-
-    if (diffDays < 0) {
-      return { label: 'Expired', variant: 'danger' };
-    } else if (diffDays <= 7) {
-      return {
-        label: `Expires in ${diffDays} day${diffDays === 1 ? '' : 's'}`,
-        variant: 'warning',
-      };
-    } else {
-      return { label: `Expires ${expDate.toLocaleDateString()}`, variant: 'outline-primary' };
-    }
-  }
-
   function formatLastUsed(lastUsedAt: string | null): string {
     return lastUsedAt ? formatRelativeTime(lastUsedAt) : 'Never used';
   }
@@ -175,7 +144,7 @@
   }
 
   function handleDismiss(): void {
-    resetCreateForm();
+    error = null;
   }
 
   function validateInput(): string | null {
@@ -200,16 +169,6 @@
 
   function dismissNewKey() {
     justCreatedKey = null;
-  }
-
-  function handleKeyDown(event: KeyboardEvent) {
-    if (event.key === 'Enter') {
-      const target = event.currentTarget as HTMLElement;
-      const form = target?.closest('form');
-      if (form) {
-        form.requestSubmit();
-      }
-    }
   }
 
   function confirmDelete(keyId: string) {
@@ -308,12 +267,17 @@
     <form
       method="POST"
       action="?/create"
-      use:enhance={({ cancel }) => {
+      use:enhance={({ cancel, formData }) => {
         const validationError = validateInput();
         if (validationError) {
           error = validationError;
           cancel();
           return;
+        }
+
+        // The picker's value has no timezone, so the server would guess its own.
+        if (!neverExpires && expirationDate) {
+          formData.set('expiresAt', new Date(expirationDate).toISOString());
         }
 
         creating = true;
@@ -365,7 +329,6 @@
                   name="name"
                   type="text"
                   bind:value={newKeyName}
-                  onkeydown={handleKeyDown}
                   placeholder="Enter a descriptive name..."
                   maxlength={API_KEY_VALIDATION.NAME.MAX_LENGTH}
                   class="form-input"
@@ -584,7 +547,7 @@
                     size="sm"
                     label={chip.label}
                     variant={chip.variant}
-                    class={isExpired(apiKey.expiresAt) ? 'opacity-75' : ''}
+                    class={chip.variant === 'danger' ? 'opacity-75' : ''}
                   />
                 </td>
                 <td class="px-4 py-3 text-sm whitespace-nowrap">

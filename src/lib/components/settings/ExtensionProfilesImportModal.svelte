@@ -94,6 +94,8 @@
       ];
       toastStore.success('Import complete', `Imported ${parts.join(', ')}.`);
       onImported();
+    } catch {
+      errorMessage = 'Import failed. Check that gdluxx is still running and try again.';
     } finally {
       submitting = false;
     }

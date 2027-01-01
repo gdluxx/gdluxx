@@ -9,7 +9,7 @@
   -->
 
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { onDestroy, type Snippet } from 'svelte';
   import type { HTMLAttributes } from 'svelte/elements';
 
   type TooltipPlacement = 'top' | 'bottom' | 'left' | 'right' | 'auto';
@@ -62,10 +62,11 @@
   let isVisible = $state(false);
   let triggerElement = $state<HTMLElement>();
   let tooltipElement = $state<HTMLElement>();
-  let showTimeout = $state<ReturnType<typeof setTimeout>>();
-  let hideTimeout = $state<ReturnType<typeof setTimeout>>();
+  let showTimeout: ReturnType<typeof setTimeout> | undefined;
+  let hideTimeout: ReturnType<typeof setTimeout> | undefined;
 
-  const tooltipId = $state(`tooltip-${Math.random().toString(36).substr(2, 9)}`);
+  const uid = $props.id();
+  const tooltipId = `tooltip-${uid}`;
 
   const baseClasses = [
     'absolute',
@@ -123,11 +124,15 @@
 
   const shouldShow = $derived(trigger === 'manual' ? show : isVisible);
 
+  function clearTimers(): void {
+    clearTimeout(showTimeout);
+    clearTimeout(hideTimeout);
+  }
+
+  onDestroy(clearTimers);
+
   function showTooltip(): void {
-    if (hideTimeout) {
-      clearTimeout(hideTimeout);
-      hideTimeout = undefined;
-    }
+    clearTimers();
 
     if (delay > 0) {
       showTimeout = setTimeout(() => {
@@ -141,10 +146,7 @@
   }
 
   function hideTooltip(): void {
-    if (showTimeout) {
-      clearTimeout(showTimeout);
-      showTimeout = undefined;
-    }
+    clearTimers();
 
     if (hideDelay > 0) {
       hideTimeout = setTimeout(() => {

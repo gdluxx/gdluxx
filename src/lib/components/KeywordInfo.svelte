@@ -211,7 +211,7 @@
       <div class="flex flex-col gap-2 sm:flex-row">
         <Button
           onclick={() => keywordInfoStore.clearAllCachedData()}
-          disabled={buttonsDisabled}
+          disabled={keywordInfoStore.state.isLoading}
           size="sm"
           variant="outline-primary"
           class="order-2 w-full sm:order-1 sm:w-auto"

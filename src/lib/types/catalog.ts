@@ -86,6 +86,7 @@ export interface CatalogProvenance {
   sourceRef: string;
   sourceUrl: string;
   sourceSha256: string;
+  sitesUrl?: string | null;
   sitesSha256: string | null;
   generatedAt: string;
   generatorVersion: number;

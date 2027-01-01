@@ -40,6 +40,26 @@ export function assertAuthSecretConfigured(
   }
 }
 
+export function resolveAppBaseURL(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  for (const name of ['APP_BASE_URL', 'ORIGIN']) {
+    const value = env[name];
+    if (value && !isHttpUrl(value)) {
+      throw new Error(
+        `${name} needs to be a full address like https://gdluxx.example.com, got "${value}"`,
+      );
+    }
+  }
+  return env.APP_BASE_URL || env.ORIGIN || undefined;
+}
+
+function isHttpUrl(value: string): boolean {
+  try {
+    return ['http:', 'https:'].includes(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+}
+
 // Detect if the app is running in Docker container
 // Using multiple detection strategies
 

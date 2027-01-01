@@ -757,7 +757,7 @@
           command's URLs or options change.
         </p>
         <ul class="space-y-1 text-sm text-foreground">
-          {#each siteRuleMatches as match (match.url)}
+          {#each siteRuleMatches as match, index (index)}
             <li>{match.configName ?? match.matchedPattern} — {match.url}</li>
           {/each}
         </ul>

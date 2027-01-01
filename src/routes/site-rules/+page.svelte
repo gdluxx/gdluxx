@@ -469,12 +469,14 @@
               size="sm"
               id="toggle-{config.id}"
               checked={config.enabled}
+              ariaLabel={`Enable ${config.display_name}`}
               onchange={() => handleToggleEnabled(config)}
             ></Toggle>
 
             <div class="flex gap-2">
               <Button
                 onclick={() => openEditModal(config)}
+                ariaLabel={`Edit ${config.display_name}`}
                 variant="outline-primary"
                 size="sm"
               >
@@ -486,6 +488,7 @@
               </Button>
               <Button
                 onclick={() => openDeleteConfirm(config)}
+                ariaLabel={`Delete ${config.display_name}`}
                 variant="outline-danger"
                 size="sm"
               >

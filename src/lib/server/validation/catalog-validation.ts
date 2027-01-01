@@ -115,6 +115,7 @@ export const catalogProvenanceSchema = z.strictObject({
   sourceRef: z.string(),
   sourceUrl: z.string(),
   sourceSha256: z.string(),
+  sitesUrl: z.string().nullable().optional(),
   sitesSha256: z.string().nullable(),
   generatedAt: z.string(),
   generatorVersion: z.number().int(),

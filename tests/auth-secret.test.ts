@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, test } from 'vitest';
-import { assertAuthSecretConfigured } from '$lib/server/environment';
+import { assertAuthSecretConfigured, resolveAppBaseURL } from '$lib/server/environment';
 
 const CONFIGURED_TEST_SECRET = 'auth-secret-test-value-not-for-prod-0123456789';
 
@@ -41,5 +41,21 @@ describe('assertAuthSecretConfigured (REM-004: fail-closed AUTH_SECRET)', () => 
     expect(() =>
       assertAuthSecretConfigured('your-super-secret-auth-key-change-this', 'development'),
     ).not.toThrow();
+  });
+});
+
+describe('resolveAppBaseURL', () => {
+  test.each(['ORIGIN', 'APP_BASE_URL'])('names %s when it is malformed', (name) => {
+    for (const value of ['gdluxx.example.com', 'localhost:7755', 'ftp://example.com']) {
+      expect(() => resolveAppBaseURL({ [name]: value } as unknown as NodeJS.ProcessEnv)).toThrow(
+        name,
+      );
+    }
+  });
+
+  test('prefers APP_BASE_URL and allows neither to be set', () => {
+    const env = { APP_BASE_URL: 'https://a.test', ORIGIN: 'http://b.test:7755' };
+    expect(resolveAppBaseURL(env as unknown as NodeJS.ProcessEnv)).toBe('https://a.test');
+    expect(resolveAppBaseURL({} as NodeJS.ProcessEnv)).toBeUndefined();
   });
 });
