@@ -14,12 +14,12 @@ import {
   writeVersionInfo,
   getCurrentVersionFromBinary,
   checkBinaryExists,
-  getLatestVersionFromGithub,
+  checkForUpdate,
   getSourceInfo,
   type VersionInfo,
 } from '$lib/server/version/versionManager';
 import { serverLogger as logger } from '$lib/server/logger';
-import { createApiError, createApiResponse } from '$lib/server/api-utils';
+import { createApiError, createApiResponse, handleApiError } from '$lib/server/api-utils';
 import { requireUser } from '$lib/server/auth/requireUser';
 
 export const GET: RequestHandler = async ({ locals }): Promise<Response> => {
@@ -38,16 +38,12 @@ export const GET: RequestHandler = async ({ locals }): Promise<Response> => {
     if (versionInfo.current === null && binaryExists) {
       const currentActualVersion = await getCurrentVersionFromBinary();
       if (currentActualVersion) {
-        versionInfo.current = currentActualVersion;
-
-        const newInfoToSave = {
-          current: currentActualVersion,
-          latestAvailable:
-            versionInfo.latestAvailable === null ? null : versionInfo.latestAvailable,
-          lastChecked: versionInfo.lastChecked === null ? null : versionInfo.lastChecked,
-        };
-        await writeVersionInfo(newInfoToSave);
-        versionInfo = newInfoToSave;
+        // An update may have finished while the old binary was answering
+        versionInfo = await readVersionInfo();
+        if (versionInfo.current === null) {
+          versionInfo.current = currentActualVersion;
+          await writeVersionInfo(versionInfo);
+        }
       }
     }
 
@@ -63,29 +59,14 @@ export const GET: RequestHandler = async ({ locals }): Promise<Response> => {
 export const POST: RequestHandler = async ({ locals }): Promise<Response> => {
   requireUser(locals);
   try {
-    const versionInfo: VersionInfo = await readVersionInfo();
+    const versionInfo: VersionInfo = await checkForUpdate();
     const binaryExists: boolean = await checkBinaryExists();
-
-    // If the binary has been deleted, clear the stored version info
-    if (!binaryExists) {
-      versionInfo.current = null;
-    } else if (versionInfo.current === null) {
-      const currentActual: string | null = await getCurrentVersionFromBinary();
-      if (currentActual) {
-        versionInfo.current = currentActual;
-      }
-    }
-
-    versionInfo.latestAvailable = await getLatestVersionFromGithub();
-    versionInfo.lastChecked = Date.now();
-
-    await writeVersionInfo(versionInfo);
 
     const resp = createApiResponse({ ...versionInfo, source: getSourceInfo(), binaryExists });
     resp.headers.set('Cache-Control', 'no-store');
     return resp;
   } catch (error) {
     logger.error('Error checking for updates:', error);
-    return createApiError('Failed to check for updates', 500);
+    return handleApiError(error);
   }
 };

@@ -66,6 +66,7 @@
   let updateAvailable = $state(false);
 
   let versionState = $state<VersionStoreState>();
+  const busy = $derived(versionState?.loading === true || versionState?.updateInProgress === true);
 
   $effect(() => {
     return versionStore.subscribe((state: VersionStoreState) => {
@@ -116,7 +117,7 @@
   }
 </script>
 
-{#if versionState?.error && !versionState?.loading && !versionState?.updateInProgress}
+{#if versionState?.error && !busy}
   <Info
     variant="warning"
     size="default"
@@ -128,7 +129,7 @@
   </Info>
 {/if}
 
-{#if versionState?.binaryExists === false && !versionState?.loading && !versionState?.updateInProgress}
+{#if versionState?.binaryExists === false && !busy}
   <Info
     variant="warning"
     size="default"
@@ -198,12 +199,12 @@
 <section class="m-4 flex flex-col gap-3 sm:flex-row sm:gap-6">
   <Button
     onclick={handleCheckForUpdates}
-    disabled={versionState?.loading ?? versionState?.updateInProgress ?? updateAvailable ?? false}
-    loading={versionState?.loading ?? versionState?.updateInProgress ?? false}
+    disabled={busy}
+    loading={versionState?.loading}
     class="mt-2 w-full"
     variant="outline-primary"
   >
-    {#if versionState?.loading ?? versionState?.updateInProgress}
+    {#if versionState?.loading}
       <!-- The button loses size if there's no text -->
       <span>Checking for Updates</span>
     {:else}
@@ -213,8 +214,7 @@
 
   <Button
     onclick={handlePerformUpdate}
-    disabled={!updateAvailable ||
-      (versionState?.loading ?? versionState?.updateInProgress ?? false)}
+    disabled={!updateAvailable || busy}
     loading={versionState?.updateInProgress}
     class="mt-2 w-full"
     variant="outline-info"
@@ -235,7 +235,7 @@
       title="Update available!">A newer version is ready to install.</Info
     >
   </div>
-{:else if versionState?.current && versionState?.latestAvailable}
+{:else if versionState?.current && versionState?.latestAvailable && !versionState.error}
   <div class="mx-4 mt-8 flex items-center gap-2 text-sm font-medium text-success">
     <span aria-hidden="true">✓</span>
     <span>You're running the latest version</span>

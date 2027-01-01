@@ -8,14 +8,22 @@
  * as published by the Free Software Foundation.
  */
 
-import { mkdir, chmod, stat, rename, unlink, writeFile } from 'fs/promises';
-import { exec } from 'node:child_process';
+import { mkdir, chmod, stat, readdir, rename, rm } from 'fs/promises';
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { serverLogger as logger } from '$lib/server/logger';
+import { ClientError } from '$lib/server/clientError';
 import { PATHS, GITHUB } from '$lib/server/constants';
 import type { ReleaseProvider } from '$lib/server/constants';
 import { galleryDlEnv } from '$lib/server/galleryDlProcess';
 import { createSettingsManager } from '$lib/server/settingsManager';
+import {
+  downloadVerifiedBinary,
+  fetchLatestRelease,
+  type Release,
+} from '$lib/server/version/releaseDownload';
 
 export interface SourceInfo {
   user: string;
@@ -33,17 +41,8 @@ export function getSourceInfo(): SourceInfo {
   };
 }
 
-const execAsync = promisify(exec);
-
-interface ReleaseAsset {
-  name?: string;
-  browser_download_url?: string;
-}
-
-interface LatestRelease {
-  tag_name?: string;
-  assets?: ReleaseAsset[];
-}
+const execFileAsync = promisify(execFile);
+const VERSION_TIMEOUT_MS = 60_000;
 
 export interface VersionInfo {
   current: string | null;
@@ -92,18 +91,22 @@ export async function writeVersionInfo(info: VersionInfo): Promise<void> {
   }
 }
 
+async function readBinaryVersion(file: string): Promise<string | null> {
+  // --version exits before config or postprocessor loading. Adding config or
+  // extraction flags here would require the execution guard.
+  const { stdout } = await execFileAsync(file, ['--version'], {
+    env: galleryDlEnv(),
+    timeout: VERSION_TIMEOUT_MS,
+  });
+  return stdout.match(/(\d+\.\d+\.\d+)/)?.[1] ?? null;
+}
+
 export async function getCurrentVersionFromBinary(): Promise<string | null> {
   try {
     await mkdir(PATHS.DATA_DIR, { recursive: true });
     await stat(PATHS.BIN_FILE);
 
-    // --version exits before config or postprocessor loading. Adding config or
-    // extraction flags here would require the execution guard.
-    const { stdout } = await execAsync(`"${PATHS.BIN_FILE}" --version`, {
-      env: galleryDlEnv(),
-    });
-    const versionMatch = stdout.trim().match(/(\d+\.\d+\.\d+)/);
-    return versionMatch ? versionMatch[1] : null;
+    return await readBinaryVersion(PATHS.BIN_FILE);
   } catch (error) {
     if (
       typeof error === 'object' &&
@@ -128,84 +131,99 @@ export async function checkBinaryExists(): Promise<boolean> {
   }
 }
 
-async function fetchLatestRelease(): Promise<LatestRelease | null> {
+async function removeStagedFiles(): Promise<void> {
+  const prefix = `${path.basename(PATHS.BIN_FILE)}.`;
+  const directory = path.dirname(PATHS.BIN_FILE);
+  for (const name of await readdir(directory)) {
+    if (name.startsWith(prefix) && name.endsWith('.tmp')) {
+      await rm(path.join(directory, name), { force: true });
+    }
+  }
+}
+
+async function installRelease(release: Release): Promise<void> {
+  await ensureDataDir();
+  // Anything still here is from an update that got cut off
+  await removeStagedFiles();
+
+  const stagedFile = `${PATHS.BIN_FILE}.${randomUUID()}.tmp`;
   try {
-    const response = await fetch(GITHUB.LATEST_RELEASE_URL, {
-      headers: { 'User-Agent': 'gdluxx' },
+    await downloadVerifiedBinary(release, stagedFile);
+    await chmod(stagedFile, 0o755);
+
+    const stagedVersion = await readBinaryVersion(stagedFile).catch((error) => {
+      throw new ClientError("The new gallery-dl won't run here, so the old one was kept.", 502, {
+        cause: error,
+      });
     });
-    if (!response.ok) {
-      const responseText = await response.text();
-      logger.error(`Release API error: ${response.status} ${responseText}`);
-      throw new Error(`Release API error: ${response.status} ${responseText}`);
+    if (stagedVersion !== release.version) {
+      throw new ClientError(
+        `Expected gallery-dl ${release.version} but got ${stagedVersion ?? 'something else'}.`,
+        502,
+      );
     }
-
-    return (await response.json()) as LatestRelease;
+    await rename(stagedFile, PATHS.BIN_FILE);
   } catch (error) {
-    logger.error('Error fetching latest release:', error);
+    await rm(stagedFile, { force: true }).catch((cleanupError) =>
+      logger.error('Error cleaning up staged binary:', cleanupError),
+    );
+    throw error;
+  }
+}
+
+let busy = false;
+
+// Checks take a turn too, or a slow one could save the old version over a fresh update
+async function oneAtATime<T>(task: () => Promise<T>): Promise<T> {
+  if (busy) {
+    throw new ClientError('gallery-dl is already being checked or updated.', 409);
+  }
+  busy = true;
+  try {
+    return await task();
+  } finally {
+    busy = false;
+  }
+}
+
+async function getInstalledVersion(info: VersionInfo): Promise<string | null> {
+  if (!(await checkBinaryExists())) {
     return null;
   }
+  return info.current ?? (await getCurrentVersionFromBinary());
 }
 
-export async function getLatestVersionFromGithub(): Promise<string | null> {
-  const latestRelease = await fetchLatestRelease();
-  try {
-    const tagName = latestRelease?.tag_name?.trim();
-    if (!tagName) {
-      return null;
-    }
-    return tagName.startsWith('v') ? tagName.slice(1) : tagName;
-  } catch (error) {
-    logger.error('Error parsing latest version from release:', error);
-    return null;
-  }
+export function checkForUpdate(): Promise<VersionInfo> {
+  return oneAtATime(async () => {
+    const release = await fetchLatestRelease();
+    const info: VersionInfo = {
+      current: await getInstalledVersion(await readVersionInfo()),
+      latestAvailable: release.version,
+      lastChecked: Date.now(),
+    };
+    await writeVersionInfo(info);
+    return info;
+  });
 }
 
-async function getLatestBinaryDownloadUrl(): Promise<string | null> {
-  const latestRelease = await fetchLatestRelease();
-  const binaryAsset = latestRelease?.assets?.find((asset) => asset.name === 'gallery-dl.bin');
+export function updateBinary(): Promise<{ info: VersionInfo; updated: boolean }> {
+  return oneAtATime(async () => {
+    const release = await fetchLatestRelease();
+    const current = await getInstalledVersion(await readVersionInfo());
+    const updated = current === null || compareVersions(release.version, current) > 0;
 
-  return binaryAsset?.browser_download_url ?? null;
-}
-
-export async function downloadAndInstallBinary(): Promise<boolean> {
-  logger.info('Downloading latest gallery-dl binary...');
-  const TEMP_BIN_FILE_PATH = `${PATHS.BIN_FILE}.tmp`;
-  try {
-    const downloadUrl = await getLatestBinaryDownloadUrl();
-
-    if (!downloadUrl) {
-      throw new Error('No gallery-dl.bin asset found in latest release.');
+    if (updated) {
+      logger.info(`Updating gallery-dl from ${current ?? 'unknown'} to ${release.version}`);
+      await installRelease(release);
     }
-
-    const response: Response = await fetch(downloadUrl);
-    logger.info('Download response:', response.status, response.statusText);
-    logger.info('Binary download url', downloadUrl);
-    if (!response.ok || !response.body) {
-      throw new Error(`Download failed: ${response.status} ${response.statusText}`);
-    }
-    const arrayBuffer: ArrayBuffer = await response.arrayBuffer();
-    const buffer: Buffer<ArrayBuffer> = Buffer.from(arrayBuffer);
-
-    await mkdir(PATHS.DATA_DIR, { recursive: true });
-
-    await writeFile(TEMP_BIN_FILE_PATH, buffer);
-    await chmod(TEMP_BIN_FILE_PATH, 0o755);
-
-    await rename(TEMP_BIN_FILE_PATH, PATHS.BIN_FILE);
-
-    logger.info(`Binary downloaded and saved to: ${PATHS.BIN_FILE}`);
-    return true;
-  } catch (error) {
-    logger.error('Error downloading or installing binary:', error);
-
-    try {
-      await stat(TEMP_BIN_FILE_PATH);
-      await unlink(TEMP_BIN_FILE_PATH);
-    } catch (cleanupError) {
-      logger.error('Error cleaning up temporary binary file:', cleanupError);
-    }
-    return false;
-  }
+    const info: VersionInfo = {
+      current: updated ? release.version : current,
+      latestAvailable: release.version,
+      lastChecked: Date.now(),
+    };
+    await writeVersionInfo(info);
+    return { info, updated };
+  });
 }
 
 export function compareVersions(a: string | null, b: string | null): number {

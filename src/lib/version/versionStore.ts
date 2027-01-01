@@ -40,18 +40,6 @@ export interface StoreActionResult {
 function createVersionStore() {
   const { subscribe, update } = writable<VersionStoreState>(initialState);
 
-  const handleApiError = async (
-    response: Response,
-    fallbackErrorPrefix: string,
-  ): Promise<StoreActionResult> => {
-    const errorData = await response.json().catch((): { error: string } => ({
-      error: `${fallbackErrorPrefix}: ${response.statusText}`,
-    }));
-    const errorMsg = errorData.error || `${fallbackErrorPrefix}: ${response.statusText}`;
-    setError(errorMsg);
-    return { success: false, message: errorMsg, type: 'error' };
-  };
-
   const handleErrorResult = (
     errorFromResult: string | undefined,
     response: Response,
@@ -116,12 +104,9 @@ function createVersionStore() {
       setLoading(true);
       try {
         const response = await fetch('/api/settings/version', { method: 'POST' });
-        if (!response.ok) {
-          return await handleApiError(response, 'Failed to check for updates');
-        }
-        const payload = await response.json();
-        if (!payload.success) {
-          return await handleApiError(response, payload.error || 'Failed to check for updates');
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || !payload?.success) {
+          return handleErrorResult(payload?.error, response, 'Failed to check for updates');
         }
         const data: VersionInfo & { message?: string } = payload.data;
         setData(data);
@@ -146,10 +131,10 @@ function createVersionStore() {
       setUpdateInProgress(true);
       try {
         const response: Response = await fetch('/api/settings/version/update', { method: 'POST' });
-        const payload = await response.json();
+        const payload = await response.json().catch(() => null);
 
-        if (!response.ok || !payload.success) {
-          return handleErrorResult(payload.error, response, 'Update failed');
+        if (!response.ok || !payload?.success) {
+          return handleErrorResult(payload?.error, response, 'Update failed');
         }
 
         const result: VersionInfo & { message?: string } = payload.data;

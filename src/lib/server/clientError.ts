@@ -12,7 +12,7 @@
 export class ClientError extends Error {
   constructor(
     message: string,
-    readonly statusCode: 400 | 404 | 409,
+    readonly statusCode: 400 | 404 | 409 | 502,
     options?: ErrorOptions,
   ) {
     super(message, options);
