@@ -62,6 +62,10 @@ To download a new version is available:
 4.  No restart needed, it's ready once you receive the notification "Update
     completed successfully"
 
+Before anything gets replaced, gdluxx checks the download against the release's
+checksum and makes sure the new version runs. If something goes wrong, you keep
+the version you had. The checksum catches damaged or incomplete downloads.
+
 ### Why Update?
 
 Site support breaks sometimes (sites change their HTML, add authentication,
